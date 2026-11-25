@@ -28,6 +28,7 @@ explored this time. Pair it with a `locations_milestone_3.yaml` exported from th
 Mapped with gmapping with obstacles removed/disabled, ensuring corridors and aisles are clean free space
 for global path planning.
 
-`mini_dorm_01` (2026-11-26) is a PLACEHOLDER for the XStack Mini dorm arena (`robot_profile:=mini`): a blank
-1.8 x 3.0 m walled rectangle at 0.025 m, arena near-left corner at (0, 0). Replace it with the gmapping map of the
-Unity `Mini_Dorm` scene (plan runbook step 12) before trusting AMCL on it.
+`mini_dorm_01` (2026-11-26) is a PLACEHOLDER for the XStack Mini dorm arena (`robot_profile:=mini`), drawn at
+0.025 m by `tools/mini_sim/make_placeholder_map.py` from the Unity `MiniDormBuilder.cs` constants (walls, rack
+posts, station, static box; no pallets). Map frame = robot spawn, the frame of `config/locations_mini_dorm.yaml`.
+Replace it with the gmapping map of the Unity `Mini_Dorm` scene (plan runbook step 12) when one exists.

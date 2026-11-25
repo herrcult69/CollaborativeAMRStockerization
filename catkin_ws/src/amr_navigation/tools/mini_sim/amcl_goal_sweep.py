@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""
+Plan s7 test 4: send N move_base goals across the free arena and record, after each goal, the AMCL pose
+(/amcl_pose) against ground truth (/ground_truth/odom) and ground truth against the goal. Target: final
+ground-truth position within --tol (0.06 m) of the goal.
+
+Needs: player (-obstacle 0 recommended) + mini_bringup sim:=true + warehouse_localization + warehouse_navigation,
+all robot_profile:=mini, AMCL initialised at the player's -startPose (initial_pose_x/y/a args, or --set-initial).
+  python3 amcl_goal_sweep.py [--goals goals_mini_dorm.yaml] [--n 10] [--tol 0.06] [--set-initial 0,0,0] [--tag gt]
+Prints one RESULT line per goal + a summary, appends results/amcl_goals.csv. Exit code 0 = every goal passed.
+"""
+import argparse
+import math
+import os
+import sys
+import threading
+
+import actionlib
+import rospy
+import yaml
+from actionlib_msgs.msg import GoalStatus
+from geometry_msgs.msg import PoseWithCovarianceStamped
+from move_base_msgs.msg import MoveBaseAction, MoveBaseGoal
+
+from mini_sim_common import HERE, PoseTracker, append_csv, norm_angle, quat_yaw, result_line
+
+
+class AmclPose:
+    def __init__(self):
+        self.lock, self.pose = threading.Lock(), None
+        rospy.Subscriber("/amcl_pose", PoseWithCovarianceStamped, self._cb, queue_size=1)
+
+    def _cb(self, msg):
+        p = msg.pose.pose.position
+        c = msg.pose.covariance
+        with self.lock:
+            self.pose = (p.x, p.y, quat_yaw(msg.pose.pose.orientation), math.sqrt(max(c[0], 0) + max(c[7], 0)))
+
+    def get(self):
+        with self.lock:
+            return self.pose
+
+
+def set_initial(x, y, yaw_deg):
+    pub = rospy.Publisher("/initialpose", PoseWithCovarianceStamped, queue_size=1, latch=True)
+    msg = PoseWithCovarianceStamped()
+    msg.header.frame_id = "map"
+    msg.header.stamp = rospy.Time.now()
+    msg.pose.pose.position.x, msg.pose.pose.position.y = x, y
+    msg.pose.pose.orientation.z = math.sin(math.radians(yaw_deg) / 2.0)
+    msg.pose.pose.orientation.w = math.cos(math.radians(yaw_deg) / 2.0)
+    msg.pose.covariance[0] = msg.pose.covariance[7] = 0.0025
+    msg.pose.covariance[35] = 0.003
+    rospy.sleep(0.5)
+    pub.publish(msg)
+    rospy.sleep(2.0)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--goals", default=os.path.join(HERE, "goals_mini_dorm.yaml"))
+    ap.add_argument("--n", type=int, default=10)
+    ap.add_argument("--tol", type=float, default=0.06)
+    ap.add_argument("--timeout", type=float, default=90.0, help="per goal, sim seconds")
+    ap.add_argument("--settle", type=float, default=1.5)
+    ap.add_argument("--set-initial", default="", help="x,y,yawdeg published on /initialpose first")
+    ap.add_argument("--tag", default="")
+    args = ap.parse_args(rospy.myargv()[1:])
+    rospy.init_node("mini_amcl_goal_sweep", anonymous=True)
+
+    with open(args.goals) as f:
+        goals = yaml.safe_load(f)["goals"]
+    goals = [goals[i % len(goals)] for i in range(args.n)]
+    gt, amcl = PoseTracker("/ground_truth/odom"), AmclPose()
+    if gt.wait(30.0) is None:
+        result_line("amcl_goals", tag=args.tag, ok=False, why="no_/ground_truth/odom")
+        return 1
+    if args.set_initial:
+        set_initial(*[float(v) for v in args.set_initial.split(",")])
+    client = actionlib.SimpleActionClient("move_base", MoveBaseAction)
+    if not client.wait_for_server(rospy.Duration(30.0)):
+        result_line("amcl_goals", tag=args.tag, ok=False, why="no_move_base")
+        return 1
+
+    passed = 0
+    for k, (x, y, yaw) in enumerate(goals):
+        goal = MoveBaseGoal()
+        goal.target_pose.header.frame_id = "map"
+        goal.target_pose.header.stamp = rospy.Time.now()
+        goal.target_pose.pose.position.x, goal.target_pose.pose.position.y = x, y
+        goal.target_pose.pose.orientation.z = math.sin(math.radians(yaw) / 2.0)
+        goal.target_pose.pose.orientation.w = math.cos(math.radians(yaw) / 2.0)
+        t0 = rospy.get_time()
+        client.send_goal(goal)
+        finished = client.wait_for_result(rospy.Duration(args.timeout))
+        if not finished:
+            client.cancel_goal()
+            client.wait_for_result(rospy.Duration(2.0))
+        state = actionlib.get_name_of_constant(GoalStatus, client.get_state())
+        duration = rospy.get_time() - t0
+        rospy.sleep(args.settle)
+        g, a = gt.get(), amcl.get()
+        goal_err = math.hypot(g[0] - x, g[1] - y)
+        goal_yaw_err = math.degrees(norm_angle(g[2] - math.radians(yaw)))
+        amcl_err = math.hypot(a[0] - g[0], a[1] - g[1]) if a else float("nan")
+        amcl_yaw_err = math.degrees(norm_angle(a[2] - g[2])) if a else float("nan")
+        ok = state == "SUCCEEDED" and goal_err <= args.tol
+        passed += ok
+        row = dict(tag=args.tag, goal=k, goal_x=float(x), goal_y=float(y), goal_yaw=float(yaw), state=state,
+                   time_s=duration, gt_x=g[0], gt_y=g[1], gt_yaw_deg=math.degrees(g[2]),
+                   goal_err_m=goal_err, goal_yaw_err_deg=goal_yaw_err, amcl_err_m=amcl_err,
+                   amcl_yaw_err_deg=amcl_yaw_err, amcl_sigma_m=a[3] if a else float("nan"), ok=ok)
+        append_csv("amcl_goals.csv", row)
+        result_line("amcl_goal", **row)
+    result_line("amcl_goals", tag=args.tag, ok=passed == len(goals), passed=passed, total=len(goals))
+    return 0 if passed == len(goals) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

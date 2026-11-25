@@ -3,7 +3,8 @@
   <arg name="base_frame" value="$(eval {'xstack': 'drive_center', 'legacy': 'base_footprint', 'mini': 'drive_center'}[arg('robot_profile')])" />
   <!-- Start after bridge, Unity scan/odom, and sensor TF are running.
        Only SLAM owns map -> odom during mapping; do not run AMCL concurrently. -->
-  <param name="/use_sim_time" value="true" />
+  <arg name="use_sim_time" default="true" doc="false on the real robot (mini_bringup sim:=false)" />
+  <param name="/use_sim_time" value="$(arg use_sim_time)" />
   <node pkg="gmapping" type="slam_gmapping" name="slam_gmapping" output="screen">
     <remap unless="$(eval arg('robot_profile') == 'mini')" from="scan" to="/scan" />
     <remap if="$(eval arg('robot_profile') == 'mini')" from="scan" to="/scan_filtered" />
@@ -12,12 +13,14 @@
     <param name="map_frame" value="map" />
     <param name="map_update_interval" value="1.0" />
     <param name="delta" value="$(eval 0.025 if arg('robot_profile') == 'mini' else 0.05)" />
-    <param name="linearUpdate" value="0.2" />
-    <param name="angularUpdate" value="0.1" />
+    <!-- mini: small room, update every 5 cm / ~3 deg -->
+    <param name="linearUpdate" value="$(eval 0.05 if arg('robot_profile') == 'mini' else 0.2)" />
+    <param name="angularUpdate" value="$(eval 0.05 if arg('robot_profile') == 'mini' else 0.1)" />
     <param name="temporalUpdate" value="1.0" />
     <!-- Sensor range_max is 10 m; keep no-return rays beyond usable hit range. -->
-    <param name="maxRange" value="10.01" />
-    <param name="maxUrange" value="9.8" />
+    <!-- mini: RPLIDAR C1 12 m; usable range 8 m is plenty in a 3 m room -->
+    <param name="maxRange" value="$(eval 12.0 if arg('robot_profile') == 'mini' else 10.01)" />
+    <param name="maxUrange" value="$(eval 8.0 if arg('robot_profile') == 'mini' else 9.8)" />
     <!-- Odometry noise model (gmapping defaults 0.1 / 0.2 / 0.1 / 0.2). Unity odom is ground truth, so
          trust it: with the defaults scan matching rotated milestone_1_01 and milestone_3_01 by ~1.3 deg.
          SIM ONLY - restore the defaults for a real robot with encoder odometry. -->
@@ -25,9 +28,10 @@
     <param name="srt" value="0.02" />
     <param name="str" value="0.01" />
     <param name="stt" value="0.02" />
-    <param name="xmin" value="-20.0" />
-    <param name="ymin" value="-20.0" />
-    <param name="xmax" value="20.0" />
-    <param name="ymax" value="20.0" />
+    <!-- mini: +-5 m keeps the 0.025 m grid small (the arena is 1.8 x 3.0 m around the spawn) -->
+    <param name="xmin" value="$(eval -5.0 if arg('robot_profile') == 'mini' else -20.0)" />
+    <param name="ymin" value="$(eval -5.0 if arg('robot_profile') == 'mini' else -20.0)" />
+    <param name="xmax" value="$(eval 5.0 if arg('robot_profile') == 'mini' else 20.0)" />
+    <param name="ymax" value="$(eval 5.0 if arg('robot_profile') == 'mini' else 20.0)" />
   </node>
 </launch>

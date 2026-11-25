@@ -38,10 +38,11 @@
     roslaunch amr_navigation test_dock_reverse.launch package:=package_21 pallet_dock_offset:=0.342 dock_speed:=0.12
   =============================================================================
 -->
+  <arg name="robot_profile" default="xstack" doc="xstack, legacy or mini (mini: the node params below that config/mission_mini.yaml defines come from that yaml, not from these args)" />
   <param name="/use_sim_time" value="true" />
 
   <!-- Named locations: object centres in map, exported from Unity (Tools > Export ROS Locations) -->
-  <arg name="locations_file" default="$(find amr_navigation)/config/locations_milestone_3.yaml" />
+  <arg name="locations_file" default="$(eval find('amr_navigation') + '/config/' + ('locations_mini_dorm' if arg('robot_profile') == 'mini' else 'locations_milestone_3') + '.yaml')" />
   <arg name="package" default="package_5" />
   <!-- drive_center stops this far in front of the pallet centre when docked -->
   <arg name="pallet_dock_offset" default="0.342" />
@@ -57,15 +58,22 @@
   <!-- Pickup Level Profile: "bottom" (level 1), "top" (level 2, upper pallet), "shelf" (level 3) -->
   <arg name="pick_level" default="bottom" />
 
+  <!-- Sim test harness (tools/mini_sim): start reversing where the robot stands / stop once the forks are in -->
+  <arg name="skip_staging" default="false" />
+  <arg name="stop_after_insert" default="false" />
+
   <!-- Test Pallet Staging & Reverse Insertion -->
   <node pkg="amr_navigation" type="test_dock_reverse.py" name="test_dock_reverse" output="screen">
     <rosparam command="load" file="$(arg locations_file)" />
     <param name="package" value="$(arg package)" />
-    <param name="pallet_dock_offset" value="$(arg pallet_dock_offset)" />
-    <param name="dock_speed" value="$(arg dock_speed)" />
-    <param name="standoff" value="$(arg standoff)" />
-    <param name="transit_speed" value="$(arg transit_speed)" />
-    <param name="lift_speed" value="$(arg lift_speed)" />
+    <param unless="$(eval arg('robot_profile') == 'mini')" name="pallet_dock_offset" value="$(arg pallet_dock_offset)" />
+    <param unless="$(eval arg('robot_profile') == 'mini')" name="dock_speed" value="$(arg dock_speed)" />
+    <param unless="$(eval arg('robot_profile') == 'mini')" name="standoff" value="$(arg standoff)" />
+    <param unless="$(eval arg('robot_profile') == 'mini')" name="transit_speed" value="$(arg transit_speed)" />
+    <param unless="$(eval arg('robot_profile') == 'mini')" name="lift_speed" value="$(arg lift_speed)" />
     <param name="pick_level" value="$(arg pick_level)" />
+    <param if="$(arg skip_staging)" name="skip_staging" value="true" />
+    <param if="$(arg stop_after_insert)" name="stop_after_insert" value="true" />
+    <rosparam if="$(eval arg('robot_profile') == 'mini')" command="load" file="$(find amr_navigation)/config/mission_mini.yaml" />
   </node>
 </launch>

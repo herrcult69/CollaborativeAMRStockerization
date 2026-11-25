@@ -13,6 +13,22 @@ dock_speed: 0.05
 transit_speed: 0.15                # MoveToPoint (default 0.45 m/s); TEB max_vel_x is 0.20 for the TT motors
 fork_offset: 0.11                  # docking_node.py (standalone dock tests)
 dock_tolerance: 0.02               # docking_node.py
+max_angular: 0.5                   # MoveToPoint (default 0.65 rad/s); TEB max_vel_theta 0.6
+
+# Dock / undock path (docking.DOCK_PATH_DEFAULTS; milestone2_mission + test_dock_reverse).
+# Fork 25 mm in a 35 mm pocket = 5 mm per side, so the lateral limit must stay under 5 mm.
+dock_pos_tolerance: 0.01
+entry_lat_tol: 0.004
+fork_tip: 0.268                    # drive_center -> fork tips (xstack_mini.urdf)
+# Tips reach the pocket at fork_tip + pallet half depth (0.0875) - pallet_dock_offset = 0.185 m to go;
+# check 6-7 cm before that (0.20 m of the 0.45 m standoff is left to correct the line).
+entry_along: 0.25
+undock_speed: 0.05
+undock_tolerance: 0.02
+stage_tolerance: 0.02
+entry_lift_speed: 0.02
+fine_lift_speed: 0.02
+handover_radius: 0.15              # move_base -> MoveToPoint (default 0.5 m; the arena is 1.8 x 3.0 m)
 
 # Load face detector (pallet_detect.detect_load_face)
 load_width: 0.175
@@ -34,6 +50,8 @@ station_detect:
 
 # Lift (fork bottom = 5 mm + q, travel 0..0.170, lead screw ~20 mm/s)
 lift_speed: 0.02
+lift_min: 0.0                      # xstack_mini.urdf lift_joint 0..0.170
+lift_max: 0.17
 # Forks are 5..15 mm above q, the pocket is base..base+0.030: entry q = base puts them at base+5..15
 # (tier 1: q 0.020, tier 2: q 0.128); +0.025 lifts the deck (base+0.030) 10 mm (tier 2 pick q 0.153).
 entry_below_base: 0.0

@@ -36,7 +36,8 @@
   <arg name="initial_cov_xx" default="0.05" />
   <arg name="initial_cov_yy" default="0.05" />
   <arg name="initial_cov_aa" default="0.05" />
-  <param name="/use_sim_time" value="true" />
+  <arg name="use_sim_time" default="true" doc="false on the real robot (mini_bringup sim:=false)" />
+  <param name="/use_sim_time" value="$(arg use_sim_time)" />
   <node pkg="map_server" type="map_server" name="map_server"
         args="&quot;$(arg map_file)&quot;" output="screen">
     <param name="frame_id" value="map" />

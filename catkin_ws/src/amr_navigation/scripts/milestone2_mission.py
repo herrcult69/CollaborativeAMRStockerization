@@ -23,13 +23,13 @@ from move_base_msgs.msg import MoveBaseAction, MoveBaseGoal
 from sensor_msgs.msg import LaserScan
 from amr_navigation.move_to_point import MoveToPointController
 from amr_navigation.docking import (PalletDockingController, compute_dock_target_pose, compute_prestage_pose,
-                                    map_pose_to_odom)
+                                    dock_path_params, map_pose_to_odom)
 from amr_navigation.lift import LiftController
 from amr_navigation.locations import STACK_MAX_STEP, find_location, pick_unit
 from amr_navigation.pallet_detect import (LOAD_FACE_PARAMS, RACK_LEG_PARAMS, STATION_PARAMS, detect_load_face,
                                          detect_rack_legs, detect_station, detector_kwargs, scan_to_points)
 
-LIFT_MIN, LIFT_MAX = -0.02, 1.15  # lift_joint limits (xstack_amr.urdf / StackerController.maxLiftHeight)
+LIFT_MIN, LIFT_MAX = -0.02, 1.15  # lift_joint limits (xstack_amr.urdf / StackerController.maxLiftHeight); ~lift_min / ~lift_max
 INVENTORY_PARAM = "/warehouse_inventory/empty"  # names of picked packages, i.e. empty slots
 
 TF_ERRORS = (tf2_ros.LookupException, tf2_ros.ConnectivityException, tf2_ros.ExtrapolationException)
@@ -178,19 +178,23 @@ def run_mission():
     dock_speed = float(rospy.get_param("~dock_speed", 0.12))
     transit_speed = float(rospy.get_param("~transit_speed", 0.45))
     lift_speed = float(rospy.get_param("~lift_speed", 0.08))
+    # Dock / undock / lift-move settings (docking.DOCK_PATH_DEFAULTS; config/mission_mini.yaml for the mini)
+    dp = dock_path_params(rospy.get_param)
+    lift_min = float(rospy.get_param("~lift_min", LIFT_MIN))
+    lift_max = float(rospy.get_param("~lift_max", LIFT_MAX))
 
     # Lift heights follow the exported pallet base height (fork top = lift + ~0.077 m, pallet pocket = base to
     # base + 0.060 m): tines enter mid-pocket 40 mm below the base command, then rise 50 mm, which lifts the deck
     # ~30 mm clear of its support. A 20 mm rise only lifted pallets that had dropped onto the rack at Play start.
     entry_below = float(rospy.get_param("~entry_below_base", 0.040))
     pick_rise = float(rospy.get_param("~pick_rise", 0.050))
-    ENTRY_LIFT_HEIGHT = float(rospy.get_param("~entry_lift_height", max(LIFT_MIN, pallet_h - entry_below)))
+    ENTRY_LIFT_HEIGHT = float(rospy.get_param("~entry_lift_height", max(lift_min, pallet_h - entry_below)))
     PICK_LIFT_HEIGHT = float(rospy.get_param("~pick_lift_height", ENTRY_LIFT_HEIGHT + pick_rise))
     TRANSIT_LIFT_HEIGHT = float(rospy.get_param("~transit_lift_height", 0.28))
     DEPOSIT_LIFT_HEIGHT = float(rospy.get_param("~deposit_lift_height", 0.21))
-    if not skip_pickup and PICK_LIFT_HEIGHT > LIFT_MAX:
+    if not skip_pickup and PICK_LIFT_HEIGHT > lift_max:
         rospy.logerr("%s at %.3f m needs a %.3f m pick lift; the mast stops at %.2f m.",
-                     package, pallet_h, PICK_LIFT_HEIGHT, LIFT_MAX)
+                     package, pallet_h, PICK_LIFT_HEIGHT, lift_max)
         return
 
     # Rack poses: dock target -> stage (rack_standoff) -> pre-stage
@@ -207,7 +211,7 @@ def run_mission():
 
     initial_lift = 0.15 if skip_pickup else 0.00
     nav = MoveToPointController(max_linear=transit_speed, max_angular=0.65)
-    dock = PalletDockingController(default_dock_speed=dock_speed, default_tolerance=0.04)
+    dock = PalletDockingController(default_dock_speed=dock_speed, default_tolerance=dp["dock_pos_tolerance"])
     lift = LiftController(default_speed=lift_speed, initial_height=initial_lift)
     tf_buffer = tf2_ros.Buffer()
     tf_listener = tf2_ros.TransformListener(tf_buffer)  # noqa: F841 (keeps the buffer filled)
@@ -260,7 +264,8 @@ def run_mission():
     # ---------------------------------------------------------
     if not skip_pickup:
         rospy.loginfo("\n>>> [LEG 1] move_base -> Rack Pre-Stage")
-        if not move_base_to(client, nav, pre_rack[0], pre_rack[1], pre_rack[2], move_base_timeout, "Rack Pre-Stage"):
+        if not move_base_to(client, nav, pre_rack[0], pre_rack[1], pre_rack[2], move_base_timeout, "Rack Pre-Stage",
+                            accept_radius=dp["handover_radius"]):
             return
 
         T = snapshot_map_to_odom(tf_buffer, nav, snapshot_settle, "Rack")
@@ -274,7 +279,7 @@ def run_mission():
             # Stop square to the rack (dock heading + 180, e.g. +90 deg for a 270 deg dock) so the laser
             # looks straight at the load, then turn for the reverse
             ok = nav.navigate_to(gx=stage_o[0], gy=stage_o[1], goal_yaw=(stage_o[2] + 180.0) % 360.0,
-                                 pos_tolerance=0.05, yaw_tolerance=2.0, label="Rack Staging (facing pallet)")
+                                 pos_tolerance=dp["stage_tolerance"], yaw_tolerance=2.0, label="Rack Staging (facing pallet)")
             if not ok or rospy.is_shutdown():
                 rospy.logwarn("Mission aborted at Rack Staging.")
                 return
@@ -293,34 +298,36 @@ def run_mission():
             ok = nav.navigate_to(gx=turn_at[0], gy=turn_at[1], goal_yaw=det[2], pos_tolerance=0.08,
                                  label="Rack Staging (turn)")
         else:
-            ok = nav.navigate_to(gx=stage_o[0], gy=stage_o[1], goal_yaw=stage_o[2], pos_tolerance=0.05,
+            ok = nav.navigate_to(gx=stage_o[0], gy=stage_o[1], goal_yaw=stage_o[2], pos_tolerance=dp["stage_tolerance"],
                                  label="Rack Staging")
         if not ok or rospy.is_shutdown():
             rospy.logwarn("Mission aborted at Rack Staging.")
             return
 
         rospy.loginfo("\n>>> [LEG 3] Pick: entry height %.3fm, reverse, lift, extract", ENTRY_LIFT_HEIGHT)
-        lift.set_height(ENTRY_LIFT_HEIGHT, speed=0.06)
+        lift.set_height(ENTRY_LIFT_HEIGHT, speed=dp["entry_lift_speed"])
         ok = dock.dock_reverse(
             target_x=dock_o[0],
             target_y=dock_o[1],
             dock_yaw=dock_o[2],
             speed=dock_speed,
-            pos_tolerance=0.04,
-            entry_lat_tol=0.008,  # ~10 mm fork-to-block clearance per side
+            pos_tolerance=dp["dock_pos_tolerance"],
+            entry_lat_tol=dp["entry_lat_tol"],  # xstack: ~10 mm fork-to-block clearance per side
+            entry_along=dp["entry_along"],
+            fork_tip=dp["fork_tip"],
             label="Rack Insertion"
         )
         if not ok or rospy.is_shutdown():
             rospy.logwarn("Mission aborted during rack insertion.")
             return
 
-        lift.set_height(PICK_LIFT_HEIGHT, speed=0.04)
+        lift.set_height(PICK_LIFT_HEIGHT, speed=dp["fine_lift_speed"])
         ok = dock.undock(
             target_x=stage_o[0],
             target_y=stage_o[1],
             dock_yaw=stage_o[2],
-            speed=0.10,
-            pos_tolerance=0.05,
+            speed=dp["undock_speed"],
+            pos_tolerance=dp["undock_tolerance"],
             label="Rack Extraction"
         )
         if not ok or rospy.is_shutdown():
@@ -340,7 +347,8 @@ def run_mission():
     # LEG 4-5: move_base to station, precision stage
     # ---------------------------------------------------------
     rospy.loginfo("\n>>> [LEG 4] move_base -> Station Pre-Stage")
-    if not move_base_to(client, nav, pre_station[0], pre_station[1], pre_station[2], move_base_timeout, "Station Pre-Stage"):
+    if not move_base_to(client, nav, pre_station[0], pre_station[1], pre_station[2], move_base_timeout, "Station Pre-Stage",
+                        accept_radius=dp["handover_radius"]):
         return
 
     T = snapshot_map_to_odom(tf_buffer, nav, snapshot_settle, "Station")
@@ -353,7 +361,7 @@ def run_mission():
     if use_station_detection:
         # Same as the rack: stop facing the station so the front laser sees its face, then turn for the reverse
         ok = nav.navigate_to(gx=stage_o[0], gy=stage_o[1], goal_yaw=(stage_o[2] + 180.0) % 360.0,
-                             pos_tolerance=0.05, yaw_tolerance=2.0, label="Stocker Staging (facing station)")
+                             pos_tolerance=dp["stage_tolerance"], yaw_tolerance=2.0, label="Stocker Staging (facing station)")
         if not ok or rospy.is_shutdown():
             rospy.logwarn("Mission aborted at Stocker Staging.")
             return
@@ -387,7 +395,7 @@ def run_mission():
         ok = nav.navigate_to(gx=stage_o[0], gy=stage_o[1], goal_yaw=det[2], pos_tolerance=0.08,
                              label="Stocker Staging (turn)")
     else:
-        ok = nav.navigate_to(gx=stage_o[0], gy=stage_o[1], goal_yaw=stage_o[2], pos_tolerance=0.05,
+        ok = nav.navigate_to(gx=stage_o[0], gy=stage_o[1], goal_yaw=stage_o[2], pos_tolerance=dp["stage_tolerance"],
                              label="Stocker Staging")
     if not ok or rospy.is_shutdown():
         rospy.logwarn("Mission aborted at Stocker Staging.")
@@ -397,30 +405,32 @@ def run_mission():
     # LEG 6: deposit, exactly as Milestone 1
     # ---------------------------------------------------------
     rospy.loginfo("\n>>> [LEG 6] Deposit: reverse onto station, lower to %.2fm, extract", DEPOSIT_LIFT_HEIGHT)
-    lift.set_height(TRANSIT_LIFT_HEIGHT, speed=0.04)
+    lift.set_height(TRANSIT_LIFT_HEIGHT, speed=dp["fine_lift_speed"])
     ok = dock.dock_reverse(
         target_x=dock_o[0],
         target_y=dock_o[1],
         dock_yaw=dock_o[2],
         speed=dock_speed,
-        pos_tolerance=0.04,
+        pos_tolerance=dp["dock_pos_tolerance"],
         contact_tol=station_contact_tol,
-        entry_lat_tol=0.008 if use_station_detection else None,  # centre and fork tips within 8 mm, as at the rack
+        entry_lat_tol=dp["entry_lat_tol"] if use_station_detection else None,  # centre and fork tips, as at the rack
+        entry_along=dp["entry_along"],
+        fork_tip=dp["fork_tip"],
         label="Station Reverse Docking"
     )
     if not ok or rospy.is_shutdown():
         rospy.logwarn("Mission aborted during station reverse insertion.")
         return
 
-    lift.set_height(DEPOSIT_LIFT_HEIGHT, speed=0.04)
+    lift.set_height(DEPOSIT_LIFT_HEIGHT, speed=dp["fine_lift_speed"])
     rospy.sleep(0.5)  # let PhysX contact settle
 
     ok = dock.undock(
         target_x=stage_o[0],
         target_y=stage_o[1],
         dock_yaw=stage_o[2],
-        speed=0.10,
-        pos_tolerance=0.05,
+        speed=dp["undock_speed"],
+        pos_tolerance=dp["undock_tolerance"],
         label="Station Undock Extraction"
     )
     if not ok or rospy.is_shutdown():

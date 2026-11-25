@@ -24,7 +24,8 @@
          roslaunch amr_navigation warehouse_autonav.launch launch_mission:=true package:=package_101
     =============================================================================
   -->
-  <param name="/use_sim_time" value="true" />
+  <arg name="use_sim_time" default="true" doc="false on the real robot (mini_bringup sim:=false)" />
+  <param name="/use_sim_time" value="$(arg use_sim_time)" />
 
   <arg name="robot_profile" default="xstack" doc="xstack, legacy or mini" />
   <arg name="map_file" default="$(eval find('amr_navigation') + '/maps/' + {'xstack': 'new_map_noobs_03', 'legacy': 'warehouse_training_01', 'mini': 'mini_dorm_01'}[arg('robot_profile')] + '.yaml')" />
@@ -70,6 +71,7 @@
   <!-- 3. Warehouse Localization (Map Server + AMCL) -->
   <include file="$(find amr_navigation)/launch/warehouse_localization.launch">
     <arg name="robot_profile" value="$(arg robot_profile)" />
+    <arg name="use_sim_time" value="$(arg use_sim_time)" />
     <arg name="map_file" value="$(arg map_file)" />
     <arg name="initial_pose_x" value="$(arg initial_pose_x)" />
     <arg name="initial_pose_y" value="$(arg initial_pose_y)" />
@@ -79,6 +81,7 @@
   <!-- 4. Warehouse Navigation (move_base) -->
   <include file="$(find amr_navigation)/launch/warehouse_navigation.launch">
     <arg name="robot_profile" value="$(arg robot_profile)" />
+    <arg name="use_sim_time" value="$(arg use_sim_time)" />
     <arg name="perf" value="$(arg perf)" />
   </include>
 

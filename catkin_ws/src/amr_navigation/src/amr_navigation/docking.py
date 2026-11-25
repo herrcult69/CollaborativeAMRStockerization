@@ -65,6 +65,27 @@ def map_pose_to_odom(x, y, yaw_deg, dx, dy, dth):
     return dx + c * x - s * y, dy + s * x + c * y, float(yaw_deg) + math.degrees(dth)
 
 
+# Dock / undock path settings sized for the full-size XStack. Missions read them as private params (~<name>);
+# the defaults are the values the mission scripts used to hardcode. config/mission_mini.yaml overrides them.
+DOCK_PATH_DEFAULTS = dict(
+    dock_pos_tolerance=0.04,   # dock_reverse arrival tolerance (m)
+    entry_lat_tol=0.008,       # dock_reverse entry / final lateral limit (m), below the fork-to-block clearance
+    entry_along=0.50,          # remaining travel (m) at which the entry check runs (just before the tips reach the pocket)
+    fork_tip=0.54,             # drive_center -> fork tips (m)
+    undock_speed=0.10,         # forward extraction speed (m/s)
+    undock_tolerance=0.05,     # extraction arrival tolerance (m)
+    stage_tolerance=0.05,      # MoveToPoint tolerance at the staging poses (m)
+    entry_lift_speed=0.06,     # lift speed to the pocket entry height (m/s)
+    fine_lift_speed=0.04,      # lift speed for pick / deposit moves at the rack or station (m/s)
+    handover_radius=0.50,      # move_base -> MoveToPoint handover distance to the pre-stage goal (m)
+)
+
+
+def dock_path_params(get_param):
+    """{name: float(get_param("~" + name, default))} for DOCK_PATH_DEFAULTS."""
+    return {k: float(get_param("~" + k, v)) for k, v in DOCK_PATH_DEFAULTS.items()}
+
+
 def reverse_line_command(x, y, yaw, tx, ty, line_yaw, v_max, k_lat=2.5, max_tilt=math.radians(10.0)):
     """
     Control law for reversing onto the pallet axis: the line through (tx, ty) along line_yaw.

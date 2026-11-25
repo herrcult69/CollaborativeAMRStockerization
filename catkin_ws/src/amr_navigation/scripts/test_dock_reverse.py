@@ -12,7 +12,7 @@ The package is a named entry of config/locations_*.yaml (pallet centre). Runs on
 import math
 import rospy
 from amr_navigation.move_to_point import MoveToPointController
-from amr_navigation.docking import PalletDockingController, compute_dock_target_pose
+from amr_navigation.docking import PalletDockingController, compute_dock_target_pose, dock_path_params
 from amr_navigation.lift import LiftController
 from amr_navigation.locations import FLOOR_MAX_HEIGHT, find_location
 
@@ -53,6 +53,11 @@ def run_dock_test():
     if raw_transit is not None:
         open_aisle_transit = float(raw_transit)
 
+    # Robot profiles that size the lift from the pallet base height (config/mission_mini.yaml: entry_below_base,
+    # pick_rise) use the milestone2_mission rule instead of the full-size pick_level table above.
+    if rospy.has_param("~entry_below_base"):
+        default_entry = pallet_h - float(rospy.get_param("~entry_below_base"))
+        default_pick = default_entry + float(rospy.get_param("~pick_rise", 0.050))
     entry_lift_height = float(rospy.get_param("~entry_lift_height", default_entry))
     pick_lift_height = float(rospy.get_param("~pick_lift_height", default_pick))
 
@@ -82,8 +87,14 @@ def run_dock_test():
     else:
         stage_y = target_drive_y + standoff * math.sin(math.radians(dock_yaw))
 
+    dp = dock_path_params(rospy.get_param)
+    # Sim test harness (tools/mini_sim/dock_trial.py): start the reverse from where the robot stands
+    # (the trial spawns it at the stage pose plus an offset) and stop once the forks are in.
+    skip_staging = bool(rospy.get_param("~skip_staging", False))
+    stop_after_insert = bool(rospy.get_param("~stop_after_insert", False))
+
     nav = MoveToPointController(max_linear=transit_speed, max_angular=0.65)
-    dock = PalletDockingController(default_dock_speed=dock_speed, default_tolerance=0.04)
+    dock = PalletDockingController(default_dock_speed=dock_speed, default_tolerance=dp["dock_pos_tolerance"])
     lift = LiftController(default_speed=lift_speed)
 
     rospy.loginfo("==================================================")
@@ -96,16 +107,20 @@ def run_dock_test():
     rospy.loginfo("==================================================")
 
     # Step 1: Approach pre-dock staging point
-    rospy.loginfo("\n>>> [STEP 1/5] Navigating to Staging Pose (%.2f, %.2f, %.1f deg)...", stage_x, stage_y, dock_yaw)
-    ok = nav.navigate_to(gx=stage_x, gy=stage_y, goal_yaw=dock_yaw, pos_tolerance=0.05, label="Staging Pose")
-    if not ok or rospy.is_shutdown():
-        rospy.logwarn("Docking test aborted at Step 1.")
-        return
+    if skip_staging:
+        rospy.loginfo("\n>>> [STEP 1/5] Skipped (~skip_staging): reversing from the current pose.")
+    else:
+        rospy.loginfo("\n>>> [STEP 1/5] Navigating to Staging Pose (%.2f, %.2f, %.1f deg)...", stage_x, stage_y, dock_yaw)
+        ok = nav.navigate_to(gx=stage_x, gy=stage_y, goal_yaw=dock_yaw, pos_tolerance=dp["stage_tolerance"],
+                             label="Staging Pose")
+        if not ok or rospy.is_shutdown():
+            rospy.logwarn("Docking test aborted at Step 1.")
+            return
 
     # Step 2: Position lift mast to pocket entry height
     rospy.loginfo("\n>>> [STEP 2/5] Positioning lift mast to entry height (%.3fm) [Level: %s]...",
                   entry_lift_height, pick_level)
-    lift.set_height(entry_lift_height, speed=0.06)
+    lift.set_height(entry_lift_height, speed=dp["entry_lift_speed"])
 
     # Step 3: Precision straight-line reverse docking
     rospy.loginfo("\n>>> [STEP 3/5] Reversing straight into Pallet at (%.2f, %.2f)...", pallet_x, pallet_y)
@@ -115,18 +130,23 @@ def run_dock_test():
         target_y=target_drive_y,
         dock_yaw=dock_yaw,
         speed=dock_speed,
-        pos_tolerance=0.04,
-        entry_lat_tol=0.008,  # ~10 mm fork-to-block clearance per side
+        pos_tolerance=dp["dock_pos_tolerance"],
+        entry_lat_tol=dp["entry_lat_tol"],  # xstack: ~10 mm fork-to-block clearance per side
+        entry_along=dp["entry_along"],
+        fork_tip=dp["fork_tip"],
         label="Pallet Insertion"
     )
     if not ok or rospy.is_shutdown():
         rospy.logwarn("Docking test aborted at Step 3.")
         return
+    if stop_after_insert:
+        rospy.loginfo("INSERT DONE: stopping after Step 3 (~stop_after_insert).")
+        return
 
     # Step 4: Under-rack extraction lift
     rospy.loginfo("\n>>> [STEP 4/5] Elevating mast to Under-Rack Pick Height (%.3fm)...", pick_lift_height)
     rospy.loginfo("  [Lifts pallet off support while preserving overhead clearance]")
-    lift.set_height(pick_lift_height, speed=0.04)
+    lift.set_height(pick_lift_height, speed=dp["fine_lift_speed"])
 
     # Step 5: Pull straight forward (undock) to extract the pallet out into the aisle
     rospy.loginfo("\n>>> [STEP 5/5] Extracting pallet straight forward out of rack...")
@@ -134,8 +154,8 @@ def run_dock_test():
         target_x=stage_x,
         target_y=stage_y,
         dock_yaw=dock_yaw,
-        speed=0.10,
-        pos_tolerance=0.05,
+        speed=dp["undock_speed"],
+        pos_tolerance=dp["undock_tolerance"],
         label="Rack Extraction"
     )
     if not ok or rospy.is_shutdown():

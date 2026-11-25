@@ -1,0 +1,121 @@
+# XStack Mini sim test harness (plan section 7, tests 2-6)
+
+Headless Unity player (`Unity/.build/mini_dorm/MiniDorm.exe`, Windows host) + ROS in the container `ros1_amr_core`.
+All scripts are Python 3 / rospy, run **in the container** from this folder, print one
+`RESULT test=<name> k=v ...` line per trial and append a CSV under `results/` (gitignored; the folder is
+bind-mounted, so the host sees it as `catkin_ws/src/amr_navigation/tools/mini_sim/results/`).
+
+Frames: ROS `map` = robot spawn (frame of `config/locations_mini_dorm.yaml` and `maps/mini_dorm_01`).
+`-startPose x,y,yawdeg` is in that frame; `/odom` and `/ground_truth/odom` both start at it, so they compare
+directly. AMCL takes the same start, **yaw in rad** (`initial_pose_a`).
+
+## 0. Common setup
+
+Container shell (each command in its own shell / `docker exec -d`):
+```bash
+docker exec -it ros1_amr_core bash
+source /opt/ros/noetic/setup.bash; source /catkin_ws/devel/setup.bash
+cd /catkin_ws/src/amr_navigation/tools/mini_sim
+
+# A. robot interface: roscore + ROS-TCP endpoint (0.0.0.0:10000) + laser TF + scan filter (/scan -> /scan_filtered)
+roslaunch amr_navigation mini_bringup.launch sim:=true
+```
+Host (Git Bash or PowerShell), player, headless; kill with `taskkill //F //IM MiniDorm.exe` (Git Bash) or
+`Stop-Process -Name MiniDorm`:
+```bash
+cd Unity/.build/mini_dorm
+./MiniDorm.exe -batchmode -nographics -logFile $PWD/player.log [-startPose x,y,yawdeg] [-wheelOdom 0|1] \
+               [-scanNoise 0.01] [-obstacle 0|1] [-timeScale 1]
+```
+Check: `rostopic hz /scan /odom /ground_truth/odom /lift_state` (10 / 50 / 20 / 10 Hz) and the first
+`[MiniSimArgs]` lines of `player.log` (a bad argument is logged there and skips the rest).
+
+For navigation tests add (container, after A; the map server needs nothing from Unity):
+```bash
+# B. map_server + AMCL on the placeholder map (or a gmapping map: map_file:=...), start = player -startPose
+roslaunch amr_navigation warehouse_localization.launch robot_profile:=mini initial_pose_x:=0 initial_pose_y:=0 initial_pose_a:=0
+# C. move_base (TEB, mini costmaps) + velocity_gate + scan_clearing
+roslaunch amr_navigation warehouse_navigation.launch robot_profile:=mini
+```
+Or everything in one (bridge + robot_state_publisher + filter + AMCL + move_base [+ mission]); do **not** also
+run `mini_bringup` then:
+`roslaunch amr_navigation warehouse_autonav.launch robot_profile:=mini [launch_mission:=true package:=...]`.
+
+`maps/mini_dorm_01` is a PLACEHOLDER drawn from `MiniDormBuilder.cs` (walls, rack posts, station, static box,
+no pallets): regenerate with `python3 make_placeholder_map.py` after changing the arena, replace with a gmapping
+map when one exists (`roslaunch amr_navigation warehouse_mapping.launch robot_profile:=mini` with the player at
+the spawn, then `rosrun map_server map_saver -f /catkin_ws/src/amr_navigation/maps/mini_dorm_02`).
+
+## Test 2: teleop vs ground truth (`teleop_odom_check.py`)
+Setup A only (nothing else may publish `/cmd_vel`). Player in open space with 1.3 m free ahead:
+```bash
+./MiniDorm.exe -batchmode -nographics -logFile $PWD/p.log -startPose 0.3,0,0 -wheelOdom 1 -obstacle 0
+python3 teleop_odom_check.py --tag wheel1          # 1.0 m at 0.10 m/s, then 360 deg at 0.5 rad/s
+```
+`RESULT test=teleop_straight ... pos_err_m yaw_err_deg gt_travel_m` and `test=teleop_spin360 ... gt_drift_m`.
+Repeat with `-wheelOdom 0` as a sanity run (errors ~0).
+
+## Test 3: self-hits and blind arc (`scan_selfhit_check.py`)
+Setup A. Robot still, nothing real within 0.25 m of the lidar:
+```bash
+./MiniDorm.exe -batchmode -nographics -logFile $PWD/p.log -startPose 1.0,0,0 -obstacle 0 [-scanNoise 0.01]
+python3 scan_selfhit_check.py --tag noise0
+```
+Pass = no finite return < 0.25 m in `/scan_filtered`. Reports the raw self-hit sectors (deg), the masked
+blind arc and the clear field (expected ~218 deg).
+
+## Test 4: AMCL goal sweep (`amcl_goal_sweep.py`)
+Setup A + B + C, player `-obstacle 0` (start at the spawn, or pass the same pose to AMCL):
+```bash
+./MiniDorm.exe -batchmode -nographics -logFile $PWD/p.log -obstacle 0 [-wheelOdom 1]
+python3 amcl_goal_sweep.py --n 10 --tag wheel1     # goals: goals_mini_dorm.yaml (map frame)
+```
+Per goal: `goal_err_m` (ground truth vs goal; pass <= 0.06), `amcl_err_m` / `amcl_yaw_err_deg` (AMCL vs ground
+truth), move_base state and time. `--set-initial x,y,yawdeg` re-initialises AMCL first.
+
+## Test 5: docking sweep (`dock_trial.py` + `dock_sweep.ps1`)
+The pose is reset per trial by restarting the player with `-startPose` = the rack stage pose of the package
+(dock stop + standoff 0.45 m, dock heading) shifted `lat` mm left of the pallet axis and turned `yaw` deg.
+Each trial runs the existing docking path, `test_dock_reverse.launch robot_profile:=mini skip_staging:=true
+stop_after_insert:=true` (entry lift, line-following reverse, entry check + retries), on `/odom` only.
+
+Setup A only (keep it running for the whole sweep). Host, PowerShell:
+```powershell
+cd CollaborativeAMRStockerization\catkin_ws\src\amr_navigation\tools\mini_sim
+pwsh -File dock_sweep.ps1 -Package package_3 -WheelOdom 0 -Tag gt       # 7 lat x 5 yaw = 35 trials
+pwsh -File dock_sweep.ps1 -Package package_3 -WheelOdom 1 -Tag wheel
+pwsh -File dock_sweep.ps1 -Package package_4 -WheelOdom 0 -Tag gt_t2      # tier 2 (pick level from the height)
+```
+Defaults: `-Lats 0,5,-5,10,-10,15,-15` (mm) `-Yaws 0,2,-2,4,-4` (deg), `-TimeScale 1`, `-ScanNoise 0`.
+One trial by hand (container, player already started at the printed pose):
+```bash
+python3 dock_trial.py package_3 --lat-mm 10 --yaw-deg -2 --print-start-pose   # -> x,y,yawdeg for -startPose
+python3 dock_trial.py package_3 --lat-mm 10 --yaw-deg -2 --tag gt
+```
+Success = docking node COMPLETE, ground truth lateral error of drive_center and of the fork tips <= 5 mm,
+yaw error <= 2 deg, depth within 20 mm of the dock stop, and pallet not pushed (`pallet_moved_mm`, only with
+`--pallet-topic` / `-PalletTopic`; the player does not publish pallet poses yet, so it reads `n/a`).
+Packages (from `locations_mini_dorm.yaml`): tier 1 `package_2` (A2), `package_3` (A1), `package_5` (B1);
+tier 2 `package_1` (A3), `package_4` (A1, above package_3), `package_6` (B2).
+
+## Test 6: full mission (`mission_check.py`)
+Player at the spawn (`-obstacle 1` for the dynamic obstacle run), then in the container (no `mini_bringup`):
+```bash
+roslaunch amr_navigation warehouse_autonav.launch robot_profile:=mini launch_mission:=true package:=package_2   # tier 1
+python3 mission_check.py --package package_2 --tag tier1        # start right after the launch
+```
+Then restart the player and repeat with `package:=package_1` (tier 2, `--tag tier2`). The station defaults to
+`station_1`; the mission uses `config/mission_mini.yaml` (heights, detectors, dock path) and
+`config/locations_mini_dorm.yaml`. Picked slots are remembered on the master across runs: after restarting the
+player, reset them with `rosparam set /warehouse_inventory/empty "[]"`.
+Success = the mission logs `SUCCESS: MILESTONE 2 MISSION COMPLETE!` and ground truth ends at the station stage
+(<= 0.10 m). The deposit itself (`deposit_err_m`) needs a pallet pose topic; until then check it in the player.
+
+## Results
+`results/teleop_odom.csv`, `scan_selfhit.csv`, `amcl_goals.csv`, `dock_sweep.csv` (+ `dock_*.log` roslaunch
+output and `player_*.log` per trial), `mission.csv`. Summarise into `plans/mini-sim/results.md`.
+
+## Real robot
+`roslaunch amr_navigation mini_bringup.launch sim:=false` sets `/use_sim_time` false; pass
+`use_sim_time:=false` to `warehouse_localization` / `warehouse_navigation` / `warehouse_mapping` /
+`warehouse_autonav` too (they default to true for the sim).

@@ -3,7 +3,8 @@
   <arg name="base_frame" value="$(eval {'xstack': 'drive_center', 'legacy': 'base_footprint', 'mini': 'drive_center'}[arg('robot_profile')])" />
   <!-- Prerequisites: Unity, bridge, sensor TF, map_server + AMCL, initial pose.
        Stop costmap_preview and go_to_point first. This launch drives /cmd_vel. -->
-  <param name="/use_sim_time" value="true" />
+  <arg name="use_sim_time" default="true" doc="false on the real robot (mini_bringup sim:=false)" />
+  <param name="/use_sim_time" value="$(arg use_sim_time)" />
   <!-- move_base's progress watchdog measures translation, not rotation.
        Allow slow heading alignment: pi / 0.08 rad/s is about 39 seconds.
        This is still a finite timeout, not a remedy for actual left/right wobble. -->
