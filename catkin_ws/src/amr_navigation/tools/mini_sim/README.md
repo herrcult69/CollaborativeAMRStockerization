@@ -55,6 +55,15 @@ python3 teleop_odom_check.py --tag wheel1          # 1.0 m at 0.10 m/s, then 360
 `RESULT test=teleop_straight ... pos_err_m yaw_err_deg gt_travel_m` and `test=teleop_spin360 ... gt_drift_m`.
 Repeat with `-wheelOdom 0` as a sanity run (errors ~0).
 
+Odometry calibration (`odom_cal_check.py`, Unity brief #6; same setup): spins and straight runs closed on ground
+truth, giving per leg the odom/truth ratio and the effective track / wheel radius that would null it.
+```bash
+python3 odom_cal_check.py --track 0.2012 --radius 0.0325 --tag cal \
+    spin:360@0.35 spin:-360@0.35 line:0.8@0.1 line:-0.8@0.1 step:180@0.5   # step = hard start/stop, closed on /odom
+```
+Appends `results/odom_cal.csv`. Pass `--track/--radius` = what the player integrates with (prefab: 0.2012 / 0.0325;
+player overrides `-odomTrack <m> -odomRadius <m>`, 0 = prefab).
+
 ## Test 3: self-hits and blind arc (`scan_selfhit_check.py`)
 Setup A. Robot still, nothing real within 0.25 m of the lidar:
 ```bash
