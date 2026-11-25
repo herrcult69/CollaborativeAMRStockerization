@@ -25,8 +25,9 @@ from amr_navigation.move_to_point import MoveToPointController
 from amr_navigation.docking import (PalletDockingController, compute_dock_target_pose, compute_prestage_pose,
                                     map_pose_to_odom)
 from amr_navigation.lift import LiftController
-from amr_navigation.locations import find_location, pick_unit
-from amr_navigation.pallet_detect import detect_load_face, detect_rack_legs, detect_station, scan_to_points
+from amr_navigation.locations import STACK_MAX_STEP, find_location, pick_unit
+from amr_navigation.pallet_detect import (LOAD_FACE_PARAMS, RACK_LEG_PARAMS, STATION_PARAMS, detect_load_face,
+                                         detect_rack_legs, detect_station, detector_kwargs, scan_to_points)
 
 LIFT_MIN, LIFT_MAX = -0.02, 1.15  # lift_joint limits (xstack_amr.urdf / StackerController.maxLiftHeight)
 INVENTORY_PARAM = "/warehouse_inventory/empty"  # names of picked packages, i.e. empty slots
@@ -159,7 +160,7 @@ def run_mission():
         rospy.logerr("%s's slot is empty (picked earlier, alone or under its stack). Empty: %s",
                      package, ", ".join(empty))
         return
-    unit = pick_unit(packages, package, empty)
+    unit = pick_unit(packages, package, empty, max_step=float(rospy.get_param("~stack_max_step", STACK_MAX_STEP)))
     station_x, station_y, station_yaw, _ = find_location(rospy.get_param("~stations", {}), station)
     # drive_center stops this far in front of the object centre when docked (see compute_dock_target_pose)
     pallet_dock_offset = float(rospy.get_param("~pallet_dock_offset", 0.342))
@@ -218,10 +219,16 @@ def run_mission():
     # rack_legs: lidar under the bottom plank sees the bay's floor runners (works on empty bays too);
     # load_face: lidar at load height sees the box front (pre-Variant robot)
     detect_mode = str(rospy.get_param("~detect_mode", "rack_legs")).strip().lower()
+    # Detector geometry: defaults = the full-size rack; the mini profile overrides them (config/mission_mini.yaml)
+    face_kw = detector_kwargs(rospy.get_param, "~load_face/", LOAD_FACE_PARAMS)
+    legs_kw = detector_kwargs(rospy.get_param, "~rack_legs/", RACK_LEG_PARAMS)
+    station_kw = detector_kwargs(rospy.get_param, "~station_detect/", STATION_PARAMS)
     if detect_mode == "load_face":
-        detect = lambda pts, x, y, yaw: detect_load_face(pts, x, y, yaw, width=load_width, face_offset=load_face_offset)
+        detect = lambda pts, x, y, yaw: detect_load_face(pts, x, y, yaw, width=load_width, face_offset=load_face_offset,
+                                                         **face_kw)
     else:
-        detect = detect_rack_legs
+        detect = lambda pts, x, y, yaw: detect_rack_legs(pts, x, y, yaw, **legs_kw)
+    detect_st = lambda pts, x, y, yaw: detect_station(pts, x, y, yaw, **station_kw)
     # The workbench is a solid box down to the floor: its face corrects AMCL error before the reverse, as at the rack
     use_station_detection = bool(rospy.get_param("~detect_station", True))
 
@@ -351,7 +358,7 @@ def run_mission():
             rospy.logwarn("Mission aborted at Stocker Staging.")
             return
         station_o = map_pose_to_odom(station_x, station_y, station_yaw, *T)
-        det = detect_pallet(tf_buffer, station_o, detect_station, what="STATION")
+        det = detect_pallet(tf_buffer, station_o, detect_st, what="STATION")
         if det is None:
             nav.stop()
             rospy.logerr("Mission aborted: station not confirmed by the laser.")
@@ -370,7 +377,7 @@ def run_mission():
         if not ok or rospy.is_shutdown():
             rospy.logwarn("Mission aborted at Stocker Staging.")
             return
-        det = detect_pallet(tf_buffer, station_o, detect_station, what="STATION")
+        det = detect_pallet(tf_buffer, station_o, detect_st, what="STATION")
         if det is None:
             nav.stop()
             rospy.logerr("Mission aborted: station not confirmed by the laser on the measured line.")

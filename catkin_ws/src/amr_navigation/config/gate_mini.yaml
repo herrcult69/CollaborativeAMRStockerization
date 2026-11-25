@@ -1,0 +1,25 @@
+# XStack Mini velocity_gate geometry (private params, robot_profile:=mini only). Distances from drive_center (m).
+# Keys are gate_logic.DEFAULTS names (+ half_width / side_margin read by velocity_gate.py). Time values unchanged.
+nose_x: 0.171
+laser_x: 0.143
+tail_x: 0.268
+half_width: 0.115
+side_margin: 0.05
+inner_half_w: 0.14
+d_inner: 0.10
+outer_half_w: 0.25
+d_outer: 0.50
+d_hold_static: 0.10
+min_crawl_speed: 0.04
+flank_w: 0.18
+seg_gap: 0.08
+cross_zone_w: 0.75
+cross_x_max: 0.75
+cross_check_dist: 0.45
+cross_assoc_gap: 0.15
+cross_max_extent: 0.40
+cross_w_max: 0.6                   # = teb_mini max_vel_theta = off
+spin_w: 0.6
+blocker_half_width: 0.30
+shim_lookahead: 0.30
+reinit_bulge: 0.25

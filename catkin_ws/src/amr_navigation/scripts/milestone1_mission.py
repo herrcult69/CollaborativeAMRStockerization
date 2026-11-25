@@ -92,7 +92,7 @@ def run_mission():
     DEPOSIT_LIFT_HEIGHT = float(rospy.get_param("~deposit_lift_height", 0.21))
 
     # The bottom lift profile only fits floor pallets
-    if not skip_pickup and pick_level not in ("top", "upper", "2", "shelf", "3") and pallet_h > FLOOR_MAX_HEIGHT:
+    if not skip_pickup and pick_level not in ("top", "upper", "2", "shelf", "3") and pallet_h > float(rospy.get_param("~floor_max_height", FLOOR_MAX_HEIGHT)):
         rospy.logerr("%s sits on an upper rack level (%.2f m); pick_level bottom picks floor pallets only.",
                      package, pallet_h)
         return

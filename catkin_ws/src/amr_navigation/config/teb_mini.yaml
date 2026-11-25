@@ -1,0 +1,17 @@
+# XStack Mini TEB overrides, loaded after teb_warehouse.yaml (robot_profile:=mini only).
+# Blue TT 1:48 ~155 rpm on 65 mm wheels = ~0.53 m/s no load; 0.20 leaves room for PID and 2S battery sag.
+max_vel_x: 0.20
+max_vel_x_backwards: 0.08          # must stay > penalty_epsilon
+penalty_epsilon: 0.02
+max_vel_theta: 0.6
+acc_lim_x: 0.3
+acc_lim_theta: 1.0
+
+footprint_model:
+  type: "polygon"
+  vertices: [[0.175, 0.115], [-0.27, 0.115], [-0.27, -0.115], [0.175, -0.115]]   # = robot_mini.yaml footprint
+min_obstacle_dist: 0.06
+inflation_dist: 0.15
+
+xy_goal_tolerance: 0.06
+yaw_goal_tolerance: 0.15

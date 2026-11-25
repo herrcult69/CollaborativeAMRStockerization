@@ -1,0 +1,5 @@
+# XStack Mini (xstack_mini.urdf), ground-projected axle origin. Nose (C1 front) +0.171 -> 0.175,
+# fork tips -0.268 -> -0.27, wheels outside +-0.1135 -> 0.115. Keep in sync with teb_mini.yaml footprint_model.
+robot_base_frame: drive_center
+footprint: [[0.175, 0.115], [-0.27, 0.115], [-0.27, -0.115], [0.175, -0.115]]
+footprint_padding: 0.01

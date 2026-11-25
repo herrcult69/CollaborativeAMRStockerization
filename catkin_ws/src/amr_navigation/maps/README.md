@@ -27,3 +27,7 @@ explored this time. Pair it with a `locations_milestone_3.yaml` exported from th
 `new_map_noobs_03` (2026-11-10) replaces `_02` as the clean static map for Milestone 3 navigation.
 Mapped with gmapping with obstacles removed/disabled, ensuring corridors and aisles are clean free space
 for global path planning.
+
+`mini_dorm_01` (2026-11-26) is a PLACEHOLDER for the XStack Mini dorm arena (`robot_profile:=mini`): a blank
+1.8 x 3.0 m walled rectangle at 0.025 m, arena near-left corner at (0, 0). Replace it with the gmapping map of the
+Unity `Mini_Dorm` scene (plan runbook step 12) before trusting AMCL on it.

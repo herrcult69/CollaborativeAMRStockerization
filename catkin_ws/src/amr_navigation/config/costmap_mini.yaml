@@ -1,0 +1,18 @@
+# XStack Mini costmap overrides. Loaded (robot_profile:=mini only) into global_costmap and local_costmap
+# after costmap_common.yaml, robot_mini.yaml and global/local_costmap.yaml.
+# 0.025 m cells: the fork-to-pocket clearance is only 5 mm per side, 0.05 is too coarse.
+resolution: 0.025
+obstacle_layer:
+  laser:
+    topic: /scan_filtered        # self-occlusion filtered (config/scan_filter_mini.yaml)
+    obstacle_range: 2.0
+    raytrace_range: 2.5
+    min_obstacle_height: 0.02    # C1 scan plane is 0.0775 m
+    max_obstacle_height: 0.40
+  laser_clearing:
+    obstacle_range: 2.0
+    raytrace_range: 2.5
+    min_obstacle_height: 0.02
+    max_obstacle_height: 0.40
+inflation_layer:
+  inflation_radius: 0.20

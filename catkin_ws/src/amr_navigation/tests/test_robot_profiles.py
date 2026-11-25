@@ -1,4 +1,5 @@
 """ROS launch/URDF contract tests. Loads configuration only; starts no nodes."""
+import math
 from pathlib import Path
 import unittest
 import xml.etree.ElementTree as ET
@@ -34,7 +35,7 @@ class RobotProfileTests(unittest.TestCase):
                     self.assertEqual(len(footprints[0]), 4)
 
     def test_localization_mapping_and_controller_use_same_frame(self):
-        for profile, frame in [("legacy", "base_footprint"), ("xstack", "drive_center")]:
+        for profile, frame in [("legacy", "base_footprint"), ("xstack", "drive_center"), ("mini", "drive_center")]:
             for filename, key, extra in [
                 ("warehouse_mapping.launch", "/slam_gmapping/base_frame", ()),
                 ("warehouse_localization.launch", "/amcl/base_frame_id", ("map_file:=/tmp/parse-only.yaml",)),
@@ -73,7 +74,7 @@ class RobotProfileTests(unittest.TestCase):
         self.assertEqual(config_m.params["/milestone2_mission/stations/station_2/x"].value, 13.44)
 
     def test_standalone_description_profiles_resolve(self):
-        for profile, name in [("xstack", "xstack_amr"), ("legacy", "reverse_stacker_amr")]:
+        for profile, name in [("xstack", "xstack_amr"), ("legacy", "reverse_stacker_amr"), ("mini", "xstack_mini")]:
             config = roslaunch.ROSLaunchConfig()
             roslaunch.xmlloader.XmlLoader().load(str(self.description / "launch/display.launch"), config,
                 argv=["robot_profile:=" + profile], verbose=False)
@@ -82,7 +83,8 @@ class RobotProfileTests(unittest.TestCase):
 
     def test_mounts_match_description_and_have_one_parent(self):
         for profile, filename, root in [("legacy", "stacker_amr.urdf", "base_footprint"),
-                                        ("xstack", "xstack_amr.urdf", "drive_center")]:
+                                        ("xstack", "xstack_amr.urdf", "drive_center"),
+                                        ("mini", "xstack_mini.urdf", "drive_center")]:
             with self.subTest(profile=profile):
                 model = ET.parse(self.description / "urdf" / filename).getroot()
                 links = {link.attrib["name"] for link in model.findall("link")}
@@ -109,6 +111,162 @@ class RobotProfileTests(unittest.TestCase):
                     xyz = [float(v) for v in args[:3]]
                     origin = joints[(parent, child)].find("origin")
                     self.assertEqual(xyz, [float(v) for v in origin.attrib["xyz"].split()])
+
+    # ---------------- XStack Mini ----------------
+    def yaml_cfg(self, name):
+        return yaml.safe_load((self.nav / "config" / name).read_text())
+
+    def node(self, config, name):
+        return next(n for n in config.nodes if n.name == name)
+
+    def remaps(self, config, name):
+        return [tuple(r) for r in self.node(config, name).remap_args]
+
+    def test_mini_navigation_frames_footprints_and_overrides(self):
+        robot, teb = self.yaml_cfg("robot_mini.yaml"), self.yaml_cfg("teb_mini.yaml")
+        self.assertEqual(robot["footprint"], teb["footprint_model"]["vertices"])
+        for launch in ("warehouse_navigation.launch", "move_base.launch", "costmap_preview.launch"):
+            with self.subTest(launch=launch):
+                params = self.load(launch, "mini").params
+                ns = "/costmap_preview" if launch == "costmap_preview.launch" else "/move_base"
+                for costmap in ("global_costmap", "local_costmap"):
+                    c = ns + "/" + costmap + "/"
+                    self.assertEqual(params[c + "robot_base_frame"].value, "drive_center")
+                    self.assertEqual(params[c + "footprint"].value, robot["footprint"])
+                    self.assertEqual(params[c + "footprint_padding"].value, 0.01)
+                    self.assertEqual(params[c + "resolution"].value, 0.025)
+                    self.assertEqual(params[c + "inflation_layer/inflation_radius"].value, 0.20)
+                    self.assertEqual(params[c + "obstacle_layer/laser/topic"].value, "/scan_filtered")
+                    # mini loads after perf_*.yaml, so its ranges win
+                    self.assertEqual(params[c + "obstacle_layer/laser/obstacle_range"].value, 2.0)
+        params = self.load("warehouse_navigation.launch", "mini").params
+        teb_ns = "/move_base/TebLocalPlannerROS/"
+        self.assertEqual(params[teb_ns + "footprint_model/vertices"].value, robot["footprint"])
+        for key in ("max_vel_x", "max_vel_x_backwards", "max_vel_theta", "acc_lim_x", "penalty_epsilon"):
+            self.assertEqual(params[teb_ns + key].value, teb[key], key)
+        self.assertGreater(teb["max_vel_x_backwards"], teb["penalty_epsilon"])
+        for key, value in self.yaml_cfg("gate_mini.yaml").items():
+            self.assertEqual(params["/velocity_gate/" + key].value, value, key)
+
+    def test_mini_scan_consumers_use_filtered_scan(self):
+        nav = self.load("warehouse_navigation.launch", "mini")
+        self.assertIn(("/scan", "/scan_filtered"), self.remaps(nav, "velocity_gate"))
+        loc = self.load("warehouse_localization.launch", "mini")
+        self.assertEqual(self.remaps(loc, "amcl"), [("scan", "/scan_filtered")])
+        gm = self.load("warehouse_mapping.launch", "mini")
+        self.assertEqual(self.remaps(gm, "slam_gmapping"), [("scan", "/scan_filtered")])
+        self.assertEqual(gm.params["/slam_gmapping/delta"].value, 0.025)
+        auto = self.load("warehouse_autonav.launch", "mini")
+        self.assertIn("scan_filter", [n.name for n in auto.nodes])
+
+    def test_mini_yamls_only_loaded_for_mini(self):
+        for profile in ("xstack", "legacy"):
+            with self.subTest(profile=profile):
+                nav = self.load("warehouse_navigation.launch", profile)
+                self.assertNotIn("/velocity_gate/nose_x", nav.params)
+                self.assertEqual(self.remaps(nav, "velocity_gate"), [])
+                self.assertEqual(nav.params["/move_base/local_costmap/resolution"].value, 0.05)
+                self.assertEqual(nav.params["/move_base/local_costmap/obstacle_layer/laser/topic"].value, "/scan")
+                self.assertEqual(nav.params["/move_base/TebLocalPlannerROS/max_vel_x"].value, 0.35)
+                loc = self.load("warehouse_localization.launch", profile)
+                self.assertEqual(self.remaps(loc, "amcl"), [("scan", "/scan")])
+                gm = self.load("warehouse_mapping.launch", profile)
+                self.assertEqual(self.remaps(gm, "slam_gmapping"), [("scan", "/scan")])
+                self.assertEqual(gm.params["/slam_gmapping/delta"].value, 0.05)
+                auto = self.load("warehouse_autonav.launch", profile, ("launch_mission:=true",))
+                self.assertNotIn("scan_filter", [n.name for n in auto.nodes])
+                self.assertNotIn("/milestone2_mission/wait_for_state", auto.params)
+                self.assertNotIn("/milestone2_mission/rack_legs/span", auto.params)
+
+    def test_mini_mission_params_and_locations_default(self):
+        extra = ("launch_mission:=true", "locations_file:=" + str(self.nav / "config/locations_milestone_3.yaml"))
+        params = self.load("warehouse_autonav.launch", "mini", extra).params
+        mission = self.yaml_cfg("mission_mini.yaml")
+        self.assertEqual(params["/milestone2_mission/rack_standoff"].value, mission["rack_standoff"])
+        self.assertEqual(params["/milestone2_mission/rack_legs/span"].value, 0.25)
+        self.assertEqual(params["/milestone2_mission/floor_max_height"].value, 0.09)
+        self.assertEqual(params["/milestone2_mission/stack_max_step"].value, 0.10)
+        # Mini_Dorm bay A1 holds tier 1 (0.020) and tier 2 (0.128): separate pallets, not a stack.
+        from amr_navigation.locations import pick_unit
+        table = self.yaml_cfg("locations_mini_dorm.yaml")["packages"]
+        self.assertEqual(pick_unit(table, "package_3", max_step=mission["stack_max_step"]), ["package_3"])
+        # A pallet stacked directly on a tier-1 load (+0.090, bay A2 has no tier-2 pallet) is carried with it.
+        stacked = dict(table, extra={"x": table["package_2"]["x"], "y": table["package_2"]["y"],
+                                     "yaw": 180.0, "height": 0.110})
+        self.assertEqual(pick_unit(stacked, "package_2", max_step=mission["stack_max_step"]),
+                         ["package_2", "extra"])
+        self.assertTrue(params["/milestone2_mission/wait_for_state"].value)
+        # lift heights stay inside the mini travel (xstack_mini.urdf lift_joint 0..0.170)
+        for key in ("transit_lift_height", "deposit_lift_height"):
+            self.assertTrue(0.0 <= mission[key] <= 0.170, key)
+        # the mini locations_file default is the Unity Mini_Dorm export (one station: station_1)
+        self.assertIn("locations_mini_dorm", (self.nav / "launch/warehouse_autonav.launch").read_text())
+        if (self.nav / "config/locations_mini_dorm.yaml").is_file():
+            params = self.load("warehouse_autonav.launch", "mini", ("launch_mission:=true",)).params
+            self.assertEqual(params["/milestone2_mission/station"].value, "station_1")
+            self.assertIn("/milestone2_mission/stations/station_1/x", params)
+
+    def test_mini_localization_selects_placeholder_map(self):
+        server = next(n for n in self.load("warehouse_localization.launch", "mini").nodes if n.type == "map_server")
+        self.assertIn("mini_dorm_01.yaml", server.args)
+        metadata = yaml.safe_load((self.nav / "maps" / "mini_dorm_01.yaml").read_text())
+        self.assertEqual(metadata["resolution"], 0.025)
+        self.assertTrue((self.nav / "maps" / metadata["image"]).is_file())
+
+    def test_mini_urdf_has_xstack_tree_and_mini_limits(self):
+        def tree(filename):
+            model = ET.parse(self.description / "urdf" / filename).getroot()
+            return model, ({l.attrib["name"] for l in model.findall("link")},
+                           {(j.attrib["name"], j.attrib["type"], j.find("parent").attrib["link"],
+                             j.find("child").attrib["link"]) for j in model.findall("joint")})
+        mini, mini_tree = tree("xstack_mini.urdf")
+        self.assertEqual(mini_tree, tree("xstack_amr.urdf")[1])
+        mass = sum(float(l.find("inertial/mass").attrib["value"]) for l in mini.findall("link")
+                   if l.find("inertial") is not None)
+        self.assertTrue(1.8 <= mass <= 2.1, mass)
+        lift = next(j for j in mini.findall("joint") if j.attrib["name"] == "lift_joint").find("limit")
+        self.assertEqual((float(lift.attrib["lower"]), float(lift.attrib["upper"])), (0.0, 0.170))
+        wheel = next(j for j in mini.findall("joint") if j.attrib["name"] == "left_wheel_joint")
+        self.assertEqual(float(wheel.find("origin").attrib["xyz"].split()[2]), 0.0325)
+
+    def test_mini_bringup_parses_sim_and_real(self):
+        for sim, expected in [("true", {"unity_endpoint"}), ("false", {"hardware_base", "sllidar_node"})]:
+            with self.subTest(sim=sim):
+                config = self.load("mini_bringup.launch", None, ("sim:=" + sim,))
+                names = {n.name for n in config.nodes}
+                self.assertTrue(expected <= names, names)
+                self.assertTrue({"scan_filter", "lesson_base_mount_tf", "lesson_laser_mount_tf"} <= names)
+                self.assertEqual(config.params["/use_sim_time"].value, sim == "true")
+
+    def test_mini_scan_filter_masks_rear_arc(self):
+        chain = {f["name"]: f for f in self.yaml_cfg("scan_filter_mini.yaml")["scan_filter_chain"]}
+        left, right = chain["rear_arc_left"]["params"], chain["rear_arc_right"]["params"]
+        self.assertAlmostEqual(left["lower_angle"], -right["upper_angle"])
+        self.assertAlmostEqual(math.degrees(left["lower_angle"]), 109.0, places=1)
+        self.assertGreaterEqual(left["upper_angle"], math.pi)
+        self.assertLessEqual(right["lower_angle"], -math.pi)
+        self.assertEqual(chain["self_hits"]["params"]["lower_threshold"], 0.15)
+
+    def test_xstack_profile_values_unchanged(self):
+        params = self.load("warehouse_navigation.launch", "xstack").params
+        footprint = [[0.37, 0.23], [-0.54, 0.23], [-0.54, -0.23], [0.37, -0.23]]
+        for costmap in ("global_costmap", "local_costmap"):
+            c = "/move_base/" + costmap + "/"
+            self.assertEqual(params[c + "robot_base_frame"].value, "drive_center")
+            self.assertEqual(params[c + "footprint"].value, footprint)
+            self.assertEqual(params[c + "footprint_padding"].value, 0.02)
+            self.assertEqual(params[c + "inflation_layer/inflation_radius"].value, 0.45)
+        teb = "/move_base/TebLocalPlannerROS/"
+        self.assertEqual(params[teb + "footprint_model/vertices"].value, footprint)
+        expected = dict(max_vel_x=0.35, max_vel_x_backwards=0.10, max_vel_theta=0.45, acc_lim_x=0.5,
+                        acc_lim_theta=1.0, penalty_epsilon=0.05, min_obstacle_dist=0.15, xy_goal_tolerance=0.25)
+        for key, value in expected.items():
+            self.assertEqual(params[teb + key].value, value, key)
+        self.assertEqual(params["/velocity_gate/base_frame"].value, "drive_center")
+        mounts = [n.args.split() for n in self.load("laser_tf.launch", "xstack").nodes]
+        self.assertEqual(sorted(a[:3] + a[-2:] for a in mounts),
+                         [["0.1", "0", "0.05", "drive_center", "base_link"],
+                          ["0.23", "0.0", "0.08", "base_link", "laser_link"]])
 
 
 if __name__ == "__main__":

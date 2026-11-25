@@ -11,6 +11,18 @@ the two floor runners flanking the bay instead, which works for full and empty b
 """
 import math
 
+# Detector settings a mission may override with ROS params (~load_face/<k>, ~rack_legs/<k>, ~station_detect/<k>).
+# Values equal the function defaults below (tests check this); robot profiles change them in a yaml.
+# The load face width / face_offset come from the mission's existing ~load_width / ~load_face_offset.
+LOAD_FACE_PARAMS = dict(min_gap=0.03, roi_lateral=0.30, roi_depth=0.20, max_rms=0.01)
+RACK_LEG_PARAMS = dict(span=0.42, leg_width=0.08, leg_offset=0.19)
+STATION_PARAMS = dict(width=0.60, face_offset=0.40)
+
+
+def detector_kwargs(get_param, prefix, defaults):
+    """{name: float(get_param(prefix + name, default))} for keyword arguments of a detector."""
+    return {k: float(get_param(prefix + k, v)) for k, v in defaults.items()}
+
 
 def scan_to_points(ranges, angle_min, angle_increment, range_min, range_max, tx, ty, tyaw):
     """Laser ranges -> list of (x, y) in the frame where the laser sits at (tx, ty, tyaw rad)."""

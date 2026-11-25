@@ -1,0 +1,29 @@
+# XStack Mini self-occlusion filter (laser_filters scan_to_scan_filter_chain), same for sim and real C1.
+# Subscribes /scan (360 deg), publishes /scan_filtered; costmaps, AMCL, gmapping and velocity_gate use the
+# filtered scan under robot_profile:=mini only. Detectors (mission) keep the raw /scan.
+#
+# Clear field ~218 deg centred forward: the front brass standoffs at CAD (72, +-60) are seen at about +-109 deg
+# from the C1 (x 93), so everything with |angle| > 109 deg (1.9024 rad) is masked: rear standoffs, mast, forks.
+# AngularBoundsFilterInPlace masks one interval (lower, upper) and writes range_max + 1 there (no hit: it is
+# never marked, AMCL ignores it, costmaps clear through it like xstack's blind rear arc), so the rear arc needs two.
+# Then anything closer than 0.15 m (standoffs, cradle, Unity's -inf "too close") becomes NaN (ignored).
+# Real C1: record the blind arc on the bench and adjust 1.9024 (plan s7 test 3).
+scan_filter_chain:
+  - name: rear_arc_left
+    type: laser_filters/LaserScanAngularBoundsFilterInPlace
+    params:
+      lower_angle: 1.9024
+      upper_angle: 3.1500
+  - name: rear_arc_right
+    type: laser_filters/LaserScanAngularBoundsFilterInPlace
+    params:
+      lower_angle: -3.1500
+      upper_angle: -1.9024
+  - name: self_hits
+    type: laser_filters/LaserScanRangeFilter
+    params:
+      use_message_range_limits: false
+      lower_threshold: 0.15
+      lower_replacement_value: .nan
+      upper_threshold: .inf
+      upper_replacement_value: .inf

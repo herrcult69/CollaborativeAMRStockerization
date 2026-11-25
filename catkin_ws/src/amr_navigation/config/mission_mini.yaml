@@ -1,0 +1,53 @@
+# XStack Mini mission / docking / lift params (milestone2_mission private ns, robot_profile:=mini only).
+# Pallet 200 x 175 x 40 mm (pockets 155 wide), load box 175 wide, rack posts 30 mm at 0.25 m pitch,
+# station 300 wide x 120 tall (plan section 6.2). Starting values: the sim tunes them, then the real robot.
+
+# Docking geometry
+pallet_dock_offset: 0.171
+station_dock_offset: 0.27
+station_contact_tol: 0.05
+standoff: 0.45
+rack_standoff: 0.45
+approach: 0.30
+dock_speed: 0.05
+transit_speed: 0.15                # MoveToPoint (default 0.45 m/s); TEB max_vel_x is 0.20 for the TT motors
+fork_offset: 0.11                  # docking_node.py (standalone dock tests)
+dock_tolerance: 0.02               # docking_node.py
+
+# Load face detector (pallet_detect.detect_load_face)
+load_width: 0.175
+load_face_offset: 0.075
+load_face:
+  min_gap: 0.015
+  roi_lateral: 0.15
+  roi_depth: 0.10
+  max_rms: 0.02                    # real C1 is noisier than the sim (plan 6.2)
+# Rack leg detector (detect_rack_legs): 30 mm posts, 0.25 m bay pitch, front faces 0.10 m ahead of the pallet centre
+rack_legs:
+  span: 0.25
+  leg_width: 0.03
+  leg_offset: 0.10
+# Station detector (detect_station)
+station_detect:
+  width: 0.30
+  face_offset: 0.10
+
+# Lift (fork bottom = 5 mm + q, travel 0..0.170, lead screw ~20 mm/s)
+lift_speed: 0.02
+# Forks are 5..15 mm above q, the pocket is base..base+0.030: entry q = base puts them at base+5..15
+# (tier 1: q 0.020, tier 2: q 0.128); +0.025 lifts the deck (base+0.030) 10 mm (tier 2 pick q 0.153).
+entry_below_base: 0.0
+pick_rise: 0.025
+# The robot reverses onto the 0.12 m station at transit height, so transit must clear it:
+# pallet base = q - 0.015 -> q 0.16 puts the base ~25 mm above the station top. Deposit q 0.125 sets the
+# deck (base + 0.030) down on the station with the forks mid-pocket. (Plan s4 said transit 0.03; see report.)
+transit_lift_height: 0.16
+deposit_lift_height: 0.125
+wait_for_state: true               # lift.py: wait for /lift_state (Unity mini + ESP32 publish it)
+lift_state_timeout: 15.0
+
+# locations.py thresholds (pallet base heights: tier 1 0.020, tier 2 0.128)
+floor_max_height: 0.09
+# Pallet stacked on a load = +0.090 (pallet 0.040 + box 0.050); across the tier-2 shelf = +0.108.
+# 0.10 separates the two (plan s4's 0.15 would merge tier 1 + tier 2 of one bay into a stack).
+stack_max_step: 0.10

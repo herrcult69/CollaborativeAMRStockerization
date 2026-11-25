@@ -25,11 +25,11 @@
     roslaunch amr_navigation warehouse_localization.launch robot_profile:=legacy
   =============================================================================
 -->
-  <arg name="robot_profile" default="xstack" doc="xstack or legacy; must match the Unity scene" />
-  <arg name="base_frame" value="$(eval {'xstack': 'drive_center', 'legacy': 'base_footprint'}[arg('robot_profile')])" />
+  <arg name="robot_profile" default="xstack" doc="xstack, legacy or mini; must match the Unity scene" />
+  <arg name="base_frame" value="$(eval {'xstack': 'drive_center', 'legacy': 'base_footprint', 'mini': 'drive_center'}[arg('robot_profile')])" />
   <!-- Run after stopping gmapping. Bridge, Unity publishers and mount TF
        remain separate; this launch does not command robot motion. -->
-  <arg name="map_file" default="$(eval find('amr_navigation') + '/maps/' + {'xstack': 'new_map_noobs_03', 'legacy': 'warehouse_training_01'}[arg('robot_profile')] + '.yaml')" doc="Measured map matching the selected scene; override for subsequent mapping runs" />
+  <arg name="map_file" default="$(eval find('amr_navigation') + '/maps/' + {'xstack': 'new_map_noobs_03', 'legacy': 'warehouse_training_01', 'mini': 'mini_dorm_01'}[arg('robot_profile')] + '.yaml')" doc="Measured map matching the selected scene; override for subsequent mapping runs" />
   <arg name="initial_pose_x" default="0.0" />
   <arg name="initial_pose_y" default="0.0" />
   <arg name="initial_pose_a" default="0.0" />
@@ -42,7 +42,8 @@
     <param name="frame_id" value="map" />
   </node>
   <node pkg="amcl" type="amcl" name="amcl" output="screen">
-    <remap from="scan" to="/scan" />
+    <remap unless="$(eval arg('robot_profile') == 'mini')" from="scan" to="/scan" />
+    <remap if="$(eval arg('robot_profile') == 'mini')" from="scan" to="/scan_filtered" />
     <param name="use_map_topic" value="true" />
     <param name="global_frame_id" value="map" />
     <param name="odom_frame_id" value="odom" />

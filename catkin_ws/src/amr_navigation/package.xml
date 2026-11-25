@@ -23,6 +23,7 @@
   <exec_depend>gmapping</exec_depend>
   <exec_depend>map_server</exec_depend>
   <exec_depend>amcl</exec_depend>
+  <exec_depend>laser_filters</exec_depend>
   <exec_depend>navfn</exec_depend>
   <exec_depend>actionlib</exec_depend>
   <exec_depend>dynamic_reconfigure</exec_depend>

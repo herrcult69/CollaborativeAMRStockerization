@@ -1,6 +1,6 @@
 <launch>
-  <arg name="robot_profile" default="xstack" doc="xstack or legacy; must match the Unity scene" />
-  <arg name="base_frame" value="$(eval {'xstack': 'drive_center', 'legacy': 'base_footprint'}[arg('robot_profile')])" />
+  <arg name="robot_profile" default="xstack" doc="xstack, legacy or mini; must match the Unity scene" />
+  <arg name="base_frame" value="$(eval {'xstack': 'drive_center', 'legacy': 'base_footprint', 'mini': 'drive_center'}[arg('robot_profile')])" />
   <!-- Prerequisites: Unity, bridge, sensor TF, map_server + AMCL, initial pose.
        Stop costmap_preview and go_to_point first. This launch drives /cmd_vel. -->
   <param name="/use_sim_time" value="true" />
@@ -28,6 +28,10 @@
     <rosparam command="load" file="$(find amr_navigation)/config/teb_warehouse.yaml" ns="TebLocalPlannerROS" />
     <!-- Perf profile: loaded after every base config on purpose so it overrides them. Sets controller_frequency too. -->
     <rosparam command="load" file="$(find amr_navigation)/config/perf_$(arg perf).yaml" />
+    <!-- XStack Mini: loaded last so the mini sizes win over the shared and perf values -->
+    <rosparam if="$(eval arg('robot_profile') == 'mini')" command="load" file="$(find amr_navigation)/config/costmap_mini.yaml" ns="global_costmap" />
+    <rosparam if="$(eval arg('robot_profile') == 'mini')" command="load" file="$(find amr_navigation)/config/costmap_mini.yaml" ns="local_costmap" />
+    <rosparam if="$(eval arg('robot_profile') == 'mini')" command="load" file="$(find amr_navigation)/config/teb_mini.yaml" ns="TebLocalPlannerROS" />
 
     <param name="base_global_planner" value="navfn/NavfnROS" />
     <!-- <param name="base_local_planner" value="dwa_local_planner/DWAPlannerROS" /> -->
@@ -50,7 +54,7 @@
   </node>
   <!-- Optional URDF robot_description parameter for RViz if standalone -->
   <param unless="$(eval optenv('robot_description') != '')" name="robot_description"
-         textfile="$(eval find('amr_description') + '/urdf/' + {'xstack': 'xstack_amr', 'legacy': 'stacker_amr'}[arg('robot_profile')] + '.urdf')" />
+         textfile="$(eval find('amr_description') + '/urdf/' + {'xstack': 'xstack_amr', 'legacy': 'stacker_amr', 'mini': 'xstack_mini'}[arg('robot_profile')] + '.urdf')" />
 
   <!-- Clearing-only scan for the costmaps (laser_clearing source in costmap_common.yaml): removes the trails
        dynamic obstacles leave between lidar rays and in the blind rear arc. -->
@@ -58,5 +62,7 @@
   <node pkg="amr_navigation" type="velocity_gate.py" name="velocity_gate" output="screen">
     <param name="hold_timeout" value="$(arg gate_hold_timeout)" />
     <param name="base_frame" value="$(arg base_frame)" />
+    <rosparam if="$(eval arg('robot_profile') == 'mini')" command="load" file="$(find amr_navigation)/config/gate_mini.yaml" />
+    <remap if="$(eval arg('robot_profile') == 'mini')" from="/scan" to="/scan_filtered" />
   </node>
 </launch>

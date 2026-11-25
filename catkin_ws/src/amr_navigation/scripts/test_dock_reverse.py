@@ -57,7 +57,7 @@ def run_dock_test():
     pick_lift_height = float(rospy.get_param("~pick_lift_height", default_pick))
 
     # The bottom lift profile only fits floor pallets
-    if pick_level not in ("top", "upper", "2", "shelf", "3") and pallet_h > FLOOR_MAX_HEIGHT:
+    if pick_level not in ("top", "upper", "2", "shelf", "3") and pallet_h > float(rospy.get_param("~floor_max_height", FLOOR_MAX_HEIGHT)):
         rospy.logerr("%s sits on an upper rack level (%.2f m); pick_level bottom picks floor pallets only.",
                      package, pallet_h)
         return

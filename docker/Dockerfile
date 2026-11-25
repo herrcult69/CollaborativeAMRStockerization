@@ -35,6 +35,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ros-noetic-rosserial-python \
     ros-noetic-rosserial-server \
     ros-noetic-rosserial-client \
+    ros-noetic-laser-filters \
     ros-noetic-teleop-twist-keyboard \
     nano \
     net-tools \

@@ -26,8 +26,8 @@
   -->
   <param name="/use_sim_time" value="true" />
 
-  <arg name="robot_profile" default="xstack" doc="xstack or legacy" />
-  <arg name="map_file" default="$(eval find('amr_navigation') + '/maps/' + {'xstack': 'new_map_noobs_03', 'legacy': 'warehouse_training_01'}[arg('robot_profile')] + '.yaml')" />
+  <arg name="robot_profile" default="xstack" doc="xstack, legacy or mini" />
+  <arg name="map_file" default="$(eval find('amr_navigation') + '/maps/' + {'xstack': 'new_map_noobs_03', 'legacy': 'warehouse_training_01', 'mini': 'mini_dorm_01'}[arg('robot_profile')] + '.yaml')" />
 
   <!-- Initial pose in milestone_3_02 map (axle ground projection at origin) -->
   <arg name="initial_pose_x" default="0.0" />
@@ -44,18 +44,21 @@
   <arg name="skip_pickup" default="false" />
   <arg name="pick_level" default="bottom" />
   <!-- Named locations: object centres in map, exported from Unity (Tools > Export ROS Locations) -->
-  <arg name="locations_file" default="$(find amr_navigation)/config/locations_milestone_3.yaml" />
+  <arg name="locations_file" default="$(eval find('amr_navigation') + '/config/' + ('locations_mini_dorm' if arg('robot_profile') == 'mini' else 'locations_milestone_3') + '.yaml')" />
   <arg name="package" default="package_5" />
-  <arg name="station" default="station_2" />
-  <arg name="rack_standoff" default="1.2" />
+  <arg name="station" default="$(eval 'station_1' if arg('robot_profile') == 'mini' else 'station_2')" />
+  <arg name="rack_standoff" default="$(eval 0.45 if arg('robot_profile') == 'mini' else 1.2)" />
 
   <!-- 1. Unity Bridge (ROS-TCP-Endpoint) -->
   <include file="$(find amr_navigation)/launch/unity_bridge.launch" />
 
   <!-- 2. Robot URDF Description & State Publisher (for 3D RobotModel in RViz) -->
-  <param name="robot_description" textfile="$(eval find('amr_description') + '/urdf/' + {'xstack': 'xstack_amr', 'legacy': 'stacker_amr'}[arg('robot_profile')] + '.urdf')" />
+  <param name="robot_description" textfile="$(eval find('amr_description') + '/urdf/' + {'xstack': 'xstack_amr', 'legacy': 'stacker_amr', 'mini': 'xstack_mini'}[arg('robot_profile')] + '.urdf')" />
   <node name="joint_state_publisher" pkg="joint_state_publisher" type="joint_state_publisher" />
   <node name="robot_state_publisher" pkg="robot_state_publisher" type="robot_state_publisher" />
+
+  <!-- 2a. XStack Mini: self-occlusion scan filter /scan -> /scan_filtered (config/scan_filter_mini.yaml) -->
+  <include if="$(eval arg('robot_profile') == 'mini')" file="$(find amr_navigation)/launch/scan_filter_mini.launch" />
 
   <!-- 2b. Sensor Mount TF (disabled when robot_state_publisher owns the kinematic tree to prevent TF duplicates) -->
   <include file="$(find amr_navigation)/launch/laser_tf.launch">
@@ -89,6 +92,7 @@
     <param name="skip_pickup" value="$(arg skip_pickup)" />
     <param name="pick_level" value="$(arg pick_level)" />
     <rosparam command="load" file="$(arg locations_file)" />
+    <rosparam if="$(eval arg('robot_profile') == 'mini')" command="load" file="$(find amr_navigation)/config/mission_mini.yaml" />
     <param name="package" value="$(arg package)" />
     <param name="station" value="$(arg station)" />
     <param name="rack_standoff" value="$(arg rack_standoff)" />

@@ -1,0 +1,10 @@
+<launch>
+  <!-- XStack Mini self-occlusion filter: /scan (Unity or C1, 360 deg) -> /scan_filtered.
+       Masks the rear arc (|angle| > 109 deg: standoffs, mast, forks) and drops returns < 0.15 m.
+       Costmaps, AMCL, gmapping and velocity_gate read /scan_filtered under robot_profile:=mini only. -->
+  <node pkg="laser_filters" type="scan_to_scan_filter_chain" name="scan_filter" output="screen">
+    <rosparam command="load" file="$(find amr_navigation)/config/scan_filter_mini.yaml" />
+    <remap from="scan" to="/scan" />
+    <remap from="scan_filtered" to="/scan_filtered" />
+  </node>
+</launch>

@@ -1,0 +1,49 @@
+<launch>
+  <!-- XStack Mini robot interface, sim or real (plan section 5). Same topics either way:
+       in  /cmd_vel, /lift_cmd     out /odom, /tf (odom -> drive_center), /lift_state, /base_status, /scan
+       This launch adds the mount TF (laser_tf, robot_profile:=mini) and the scan filter (/scan -> /scan_filtered).
+       Then run the usual stack with robot_profile:=mini, e.g.
+         roslaunch amr_navigation warehouse_localization.launch robot_profile:=mini
+         roslaunch amr_navigation warehouse_navigation.launch robot_profile:=mini
+       (warehouse_autonav.launch already starts its own bridge, TF and filter: use it instead of this file, not with it.) -->
+  <arg name="sim" default="true" doc="true: Unity over ROS-TCP; false: real robot (ESP32 rosserial + RPLIDAR C1)" />
+
+  <!-- Real robot ports (sim:=false only) -->
+  <arg name="base_port" default="/dev/ttyUSB0" doc="ESP32 drive/lift board (rosserial)" />
+  <arg name="base_baud" default="921600" doc="rosserial baud (drive firmware plan; old hardware_base.launch had 115200)" />
+  <arg name="lidar_port" default="/dev/ttyUSB1" doc="RPLIDAR C1 USB adapter" />
+  <arg name="lidar_baud" default="460800" />
+
+  <param name="/use_sim_time" value="$(arg sim)" />
+
+  <!-- ===== sim:=true: Unity (xstack_mini prefab) publishes /odom, /tf, /scan, /clock, /lift_state, /base_status ===== -->
+  <include if="$(arg sim)" file="$(find amr_navigation)/launch/unity_bridge.launch" />
+
+  <!-- ===== sim:=false: real robot. STUB until the firmware plan lands:
+       - hardware_base: ESP32 over rosserial (rosserial_python is in the image). Replaces the old
+         hardware_base.launch (baud fixed to 921600, profile mini).
+       - sllidar_ros: NOT in the image yet (source build in catkin_ws, plan s5). The node below fails to start
+         until it is built; the launch file still parses. ===== -->
+  <group unless="$(arg sim)">
+    <node pkg="rosserial_python" type="serial_node.py" name="hardware_base" output="screen" respawn="true">
+      <param name="port" value="$(arg base_port)" />
+      <param name="baud" value="$(arg base_baud)" />
+    </node>
+    <node pkg="sllidar_ros" type="sllidar_node" name="sllidar_node" output="screen">
+      <param name="channel_type" value="serial" />
+      <param name="serial_port" value="$(arg lidar_port)" />
+      <param name="serial_baudrate" value="$(arg lidar_baud)" />
+      <param name="frame_id" value="laser_link" />
+      <param name="inverted" value="false" />
+      <param name="angle_compensate" value="true" />
+      <param name="scan_mode" value="Standard" />
+      <remap from="scan" to="/scan" />
+    </node>
+  </group>
+
+  <!-- ===== both: mount TF (drive_center -> base_link -> laser_link) and the self-occlusion filter ===== -->
+  <include file="$(find amr_navigation)/launch/laser_tf.launch">
+    <arg name="robot_profile" value="mini" />
+  </include>
+  <include file="$(find amr_navigation)/launch/scan_filter_mini.launch" />
+</launch>
