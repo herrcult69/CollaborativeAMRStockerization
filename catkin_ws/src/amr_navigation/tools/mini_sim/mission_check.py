@@ -7,10 +7,12 @@ Start this BEFORE (or right after) the autonav launch. It follows the mission no
 ground truth, records the time of every leg, and ends at "SUCCESS: MILESTONE 2 MISSION COMPLETE!", at the first
 "Mission aborted ..." / "... FAILED" error, or at --timeout.
 
-Success = the mission logged SUCCESS and, at the end, ground truth puts drive_center back at the station stage
-(within --stage-tol of station dock stop + standoff, as the mission computes it). If the player publishes pallet
-poses (--pallet-topic), the picked pallet must end within --deposit-tol of the station centre; otherwise the
-deposit is reported as "n/a" (check it in the player / a screenshot).
+Success = the mission logged SUCCESS, at the end ground truth puts drive_center back at the station stage
+(within --stage-tol of station dock stop + standoff, as the mission computes it), and the picked pallet rests on
+the station: /ground_truth/pallets (JSON, key = locations `unity:` without "Pallets/") centre within --deposit-tol
+of the station centre and base within 10 mm of the station top. Without that topic (older player) the deposit is
+"n/a". --pallet-topic switches to a legacy Odometry / PoseStamped pose topic. Fork / body contacts over the run
+(/ground_truth/fork_contacts) are reported in the CSV, not judged.
   python3 mission_check.py --package package_2 [--station station_1] [--timeout 900] [--tag tier1]
 Prints RESULT lines, appends results/mission.csv. Exit code 0 = success.
 """
@@ -23,7 +25,9 @@ import time
 import rospy
 from rosgraph_msgs.msg import Log
 
-from mini_sim_common import PoseTracker, append_csv, load_yaml, result_line
+import gt_json
+from dock_trial import PoseTopicPallet
+from mini_sim_common import JsonTopic, PoseTracker, append_csv, load_yaml, result_line
 
 END_OK = "SUCCESS: MILESTONE 2 MISSION COMPLETE"
 END_FAIL = ("Mission aborted", "MOVE_BASE FAILED", "DETECTION FAILED", "SNAPSHOT FAILED", "move_base not running",
@@ -38,7 +42,7 @@ def main():
     ap.add_argument("--timeout", type=float, default=900.0, help="wall seconds")
     ap.add_argument("--stage-tol", type=float, default=0.10)
     ap.add_argument("--deposit-tol", type=float, default=0.03)
-    ap.add_argument("--pallet-topic", default="")
+    ap.add_argument("--pallet-topic", default="", help="legacy pose topic (default: JSON /ground_truth/pallets)")
     ap.add_argument("--tag", default="")
     args = ap.parse_args(rospy.myargv()[1:])
     rospy.init_node("mini_mission_check", anonymous=True)
@@ -69,16 +73,20 @@ def main():
                 state["end"], state["why"] = False, text[:120]
 
     rospy.Subscriber("/rosout_agg", Log, on_log, queue_size=200)
-    pallet_pose = {}
+    key = gt_json.unity_key(pk)
     if args.pallet_topic:
-        import rostopic
-        cls, real, _ = rostopic.get_topic_class(args.pallet_topic, blocking=True)
+        pallets = PoseTopicPallet(args.pallet_topic)
+    else:
+        pallets = JsonTopic("/ground_truth/pallets", gt_json.parse_pallets)
+    contacts = JsonTopic("/ground_truth/fork_contacts", gt_json.parse_contacts)
+    c0 = contacts.fresh(3.0)
 
-        def on_pallet(msg):
-            p = getattr(msg, "pose", msg)
-            p = getattr(p, "pose", p)
-            pallet_pose["p"] = (p.position.x, p.position.y, p.position.z)
-        rospy.Subscriber(real, cls, on_pallet, queue_size=1)
+    def pallet_now():
+        if isinstance(pallets, PoseTopicPallet):
+            return pallets.fresh(1.5)
+        table = pallets.fresh(1.5)
+        return table.get(key) if table else None
+    p0 = pallet_now()
 
     t_end = time.monotonic() + args.timeout
     while not rospy.is_shutdown() and time.monotonic() < t_end:
@@ -90,15 +98,28 @@ def main():
     g = gt.get()
     duration = time.monotonic() - state["t0"]
     stage_err = math.hypot(g[0] - stage[0], g[1] - stage[1]) if g else float("nan")
-    deposit = "n/a"
-    if "p" in pallet_pose:
-        deposit = math.hypot(pallet_pose["p"][0] - float(st["x"]), pallet_pose["p"][1] - float(st["y"]))
-    ok = bool(state["end"]) and stage_err <= args.stage_tol and (deposit == "n/a" or deposit <= args.deposit_tol)
+    # Deposit: the picked pallet resting on the station top (centre within --deposit-tol, base at the top height)
+    p1 = pallet_now()
+    deposit, deposit_dz, deposit_ok = "n/a", "n/a", "n/a"
+    if p1 is not None:
+        deposit, deposit_dz, deposit_ok = gt_json.deposit_check(p1, st, xy_tol=args.deposit_tol)
+    # Contacts over the whole run (reported, not judged: carrying makes fork|TopDeck contacts)
+    c1 = contacts.fresh(3.0)
+    new = gt_json.new_contacts(c0["counts"], c1["counts"]) if c0 and c1 else None
+    bad = gt_json.bad_contacts(new, "lift") if new is not None else None
+    ok = bool(state["end"]) and stage_err <= args.stage_tol and deposit_ok is not False
     why = state["why"] or ("timeout" if state["end"] is None else "")
+    if deposit_ok is False and not why:
+        why = "pallet not on the station"
     row = dict(tag=args.tag, package=args.package, tier=("2" if float(pk["height"]) > 0.09 else "1"),
                station=args.station, mission_ok=bool(state["end"]), time_s=duration,
                legs=";".join("%s@%.0f" % leg for leg in state["legs"]), stage_err_m=stage_err,
-               deposit_err_m=deposit, ok=ok, why=why.replace(",", " "))
+               pallet_start=("%.3f/%.3f/%.3f" % p0[:3]) if p0 else "n/a",
+               pallet_end=("%.3f/%.3f/%.3f" % p1[:3]) if p1 else "n/a",
+               deposit_err_m=deposit, deposit_dz_m=deposit_dz, deposit_ok=deposit_ok,
+               new_contacts=gt_json.format_pairs(new) if new is not None else "n/a",
+               bad_contacts=gt_json.format_pairs(bad) if bad is not None else "n/a",
+               max_impulse=c1["max_impulse"] if c1 else "n/a", ok=ok, why=why.replace(",", " "))
     append_csv("mission.csv", row)
     result_line("mission", **{k: (str(v).replace(" ", "_") if isinstance(v, str) else v) for k, v in row.items()})
     return 0 if ok else 1

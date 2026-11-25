@@ -21,6 +21,7 @@ for p in (NAV / "src", NAV / "tools" / "mini_sim"):
 from amr_navigation.docking import DOCK_PATH_DEFAULTS, PalletDockingController, dock_path_params  # noqa: E402
 import make_placeholder_map  # noqa: E402
 import dock_trial  # noqa: E402
+import gt_json  # noqa: E402
 
 
 def load(filename, profile=None, extra=()):
@@ -54,6 +55,28 @@ class DockPathParams(unittest.TestCase):
         self.assertGreater(m["entry_along"], m["fork_tip"] + 0.0875 - m["pallet_dock_offset"])
         self.assertLess(m["entry_along"], m["standoff"])
         self.assertEqual((m["lift_min"], m["lift_max"]), (0.0, 0.17))
+        # Unity finding 1: the pallet starts to rise at q = base + 0.015; pick = entry + pick_rise must lift it
+        # ~10 mm (tier 1 q 0.045, tier 2 q 0.153) and stay inside the travel
+        for base in (0.020, 0.128):
+            q = base - m["entry_below_base"] + m["pick_rise"]
+            self.assertAlmostEqual(q - (base + 0.015), 0.010)
+            self.assertLessEqual(q, m["lift_max"])
+
+    def test_dock_offsets_keep_the_carriage_out(self):
+        m = cfg("mission_mini.yaml")
+        carriage, mast, tip = 0.0805, 0.060, m["fork_tip"]     # behind drive_center (xstack_mini.urdf)
+        half_pallet, rack_face = 0.0875, 0.10                    # rack posts / tier-2 shelf: 0.10 ahead of centre
+        o = m["pallet_dock_offset"]
+        self.assertGreater(o - carriage, rack_face)              # carriage outside the rack
+        self.assertGreater(tip - o, half_pallet - 0.02)          # forks at least 155 mm into the 175 mm pallet...
+        self.assertLess(tip - o, half_pallet)                    # ...tips not past its back
+        self.assertGreater(m["entry_along"], tip + half_pallet - o)
+        s = m["station_dock_offset"]                             # station 0.20 deep: faces +-0.10 from its centre
+        self.assertGreater(s - carriage, 0.10)                   # carriage outside the station
+        self.assertGreater(s - mast, 0.10)
+        self.assertGreater(s - tip, -0.10)                       # tips not past the station back
+        carried = s - o                                          # pallet centre vs station centre after the deposit
+        self.assertLessEqual(abs(carried) + half_pallet, 0.10)   # whole pallet on the station top
         for key in ("transit_lift_height", "deposit_lift_height"):
             self.assertLessEqual(m[key], m["lift_max"])
         for key in ("entry_lift_speed", "fine_lift_speed", "lift_speed"):
@@ -135,11 +158,12 @@ class PlaceholderMap(unittest.TestCase):
         loc = yaml.safe_load((NAV / "config/locations_mini_dorm.yaml").read_text())
         st = loc["stations"]["station_1"]
         self.assertEqual(self.cell(st["x"], st["y"]), 0)        # station drawn
+        offset = cfg("mission_mini.yaml")["pallet_dock_offset"]
         for name, p in loc["packages"].items():
-            # pallets are not drawn, and the robot can stand at the dock stop (pallet centre + 0.171 along yaw)
+            # pallets are not drawn, and the robot can stand at the dock stop (pallet centre + offset along yaw)
             self.assertEqual(self.cell(p["x"], p["y"]), 254, name)
             yaw = math.radians(p["yaw"])
-            self.assertEqual(self.cell(p["x"] + 0.171 * math.cos(yaw), p["y"] + 0.171 * math.sin(yaw)), 254, name)
+            self.assertEqual(self.cell(p["x"] + offset * math.cos(yaw), p["y"] + offset * math.sin(yaw)), 254, name)
             # rack posts 0.125 m to each side of a pallet, 0.085 m towards the aisle
             for s in (-1, 1):
                 px = p["x"] + 0.085 * math.cos(yaw) - s * 0.125 * math.sin(yaw)
@@ -165,6 +189,81 @@ class DockTrialStartPose(unittest.TestCase):
         self.assertAlmostEqual(y2 - y, -0.010)    # heading 180: left of the axis is -y
         self.assertAlmostEqual(x2, x)
         self.assertEqual(yaw2, 178.0)
+
+
+class GtJson(unittest.TestCase):
+    """Unity Mini_Dorm ground-truth JSON (examples from .agents/report-sonnet-unity-3.md)."""
+    PALLETS = ('{"Mini_Pallet_A1_T1": [2.55, 0.11, 0.02, 180.0], "Mini_Pallet_A2_T1": [2.55, 0.36, 0.02, 180.0], '
+               '"Mini_Pallet_B1_T1": [1.5402, -0.8001, 0.02, 89.99]}')
+    CONTACTS0 = '{"stamp": 3.0, "max_impulse": 0.0, "active": []}'
+    CONTACTS1 = ('{"stamp": 22.7, "max_impulse": 0.0817, "active": [], '
+                 '"left_fork_link|Mini_Pallet_A2_T1/Runner_C": 7, "right_fork_link|Mini_Pallet_A2_T1/Runner_R": 7}')
+
+    def test_unity_key_matches_every_location(self):
+        loc = cfg("locations_mini_dorm.yaml")["packages"]
+        self.assertEqual(gt_json.unity_key(loc["package_3"]), "Mini_Pallet_A1_T1")
+        for name, entry in loc.items():
+            self.assertTrue(gt_json.unity_key(entry).startswith("Mini_Pallet_"), name)
+
+    def test_parse(self):
+        p = gt_json.parse_pallets(self.PALLETS)
+        self.assertEqual(p["Mini_Pallet_A2_T1"], (2.55, 0.36, 0.02, 180.0))
+        c = gt_json.parse_contacts(self.CONTACTS1)
+        self.assertEqual(c["counts"], {"left_fork_link|Mini_Pallet_A2_T1/Runner_C": 7,
+                                       "right_fork_link|Mini_Pallet_A2_T1/Runner_R": 7})
+        self.assertEqual((c["max_impulse"], c["stamp"], c["active"]), (0.0817, 22.7, []))
+        self.assertEqual(gt_json.parse_contacts(self.CONTACTS0)["counts"], {})
+
+    def test_new_and_bad_contacts(self):
+        before = {"left_fork_link|Mini_Pallet_A2_T1/Runner_C": 2, "base_link|Wall_Near_0": 1}
+        after = gt_json.parse_contacts(self.CONTACTS1)["counts"]
+        new = gt_json.new_contacts(before, after)
+        self.assertEqual(new, {"left_fork_link|Mini_Pallet_A2_T1/Runner_C": 5,
+                               "right_fork_link|Mini_Pallet_A2_T1/Runner_R": 7})
+        self.assertEqual(gt_json.bad_contacts(new), new)                     # runner hits fail the insertion
+        cases = {
+            "left_fork_link|Mini_Pallet_A2_T1/Runner_L": (True, True),
+            "right_fork_link|Mini_Rack3_A/Tier1Runner_1L": (True, True),     # rack floor runner
+            "base_link|Mini_Pallet_A2_T1/LoadBox": (True, True),
+            "mast_link|Mini_Rack3_A/Tier2Shelf": (True, True),
+            "fork_carriage_link|Mini_Rack3_A/Tier2Shelf": (True, True),
+            "left_wheel_link|Mini_Rack3_A/Post_F1": (True, True),
+            "left_fork_link|Mini_Pallet_A2_T1/TopDeck": (False, False),      # the pick itself
+            "base_link|Wall_Near_0": (False, False),                          # reported only
+        }
+        for pair, (bad_insert, bad_lift) in cases.items():
+            self.assertEqual(bool(gt_json.bad_contacts({pair: 1}, "insert")), bad_insert, pair)
+            self.assertEqual(bool(gt_json.bad_contacts({pair: 1}, "lift")), bad_lift, pair)
+        self.assertEqual(gt_json.format_pairs(new), "left_fork_link|Mini_Pallet_A2_T1/Runner_C:5;"
+                                                    "right_fork_link|Mini_Pallet_A2_T1/Runner_R:7")
+        self.assertEqual(gt_json.format_pairs({}), "")
+
+    def test_pushed_threshold(self):
+        a = (2.55, 0.36, 0.02, 180.0)
+        # Unity finding 3: the +3 cm offset trial pushed the pallet 12.5 mm
+        d = gt_json.pallet_delta(a, (2.5625, 0.3626, 0.02, 179.98))
+        self.assertAlmostEqual(d[0], 0.0125)
+        self.assertAlmostEqual(d[3], -0.02)
+        self.assertTrue(gt_json.pallet_pushed(d))
+        self.assertFalse(gt_json.pallet_pushed(gt_json.pallet_delta(a, (2.552, 0.362, 0.02, 180.9))))
+        self.assertTrue(gt_json.pallet_pushed(gt_json.pallet_delta(a, (2.55, 0.36, 0.02, 181.1))))   # > 1 deg
+        self.assertTrue(gt_json.pallet_pushed(gt_json.pallet_delta(a, (2.5535, 0.36, 0.02, 180.0))))  # > 3 mm
+        # yaw wraps: 359.5 -> 0.4 is +0.9 deg, not -359.1
+        self.assertAlmostEqual(gt_json.pallet_delta((0, 0, 0, 359.5), (0, 0, 0, 0.4))[3], 0.9)
+
+    def test_deposit_check(self):
+        st = cfg("locations_mini_dorm.yaml")["stations"]["station_1"]
+        xy, dz, ok = gt_json.deposit_check((st["x"] + 0.01, st["y"], st["height"] + 0.002, 270.0), st)
+        self.assertTrue(ok)
+        self.assertAlmostEqual(xy, 0.01)
+        self.assertFalse(gt_json.deposit_check((st["x"], st["y"] + 0.05, st["height"], 270.0), st)[2])
+        self.assertFalse(gt_json.deposit_check((st["x"], st["y"], 0.02, 270.0), st)[2])   # still on the floor
+
+    def test_pick_height(self):
+        m = cfg("mission_mini.yaml")
+        loc = cfg("locations_mini_dorm.yaml")["packages"]
+        self.assertAlmostEqual(dock_trial.pick_height(loc["package_3"], m), 0.045)   # tier 1
+        self.assertAlmostEqual(dock_trial.pick_height(loc["package_4"], m), 0.153)   # tier 2
 
 
 if __name__ == "__main__":

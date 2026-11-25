@@ -2,9 +2,17 @@
 # Pallet 200 x 175 x 40 mm (pockets 155 wide), load box 175 wide, rack posts 30 mm at 0.25 m pitch,
 # station 300 wide x 120 tall (plan section 6.2). Starting values: the sim tunes them, then the real robot.
 
-# Docking geometry
-pallet_dock_offset: 0.171
-station_dock_offset: 0.27
+# Docking geometry (drive_center stop in front of the object centre). From drive_center backwards:
+# mast uprights -0.060, carriage face / fork root -0.0805, fork tips -0.268 (forks 0.1875); a carried pallet's
+# centre sits at -pallet_dock_offset.
+# Rack: post front faces and the tier-2 shelf edge are 0.10 in front of the pallet centre, so the carriage stays
+# out of the rack only if offset > 0.1805 (0.171 put carriage/mast 9.5 mm into it, onto the tier-2 shelf).
+# 0.19: carriage 9.5 mm outside, tips 9.5 mm short of the pallet back (0.0875), fork engagement 165 of 175 mm.
+pallet_dock_offset: 0.19
+# Station 0.30 wide x 0.20 deep x 0.12 tall: faces +-0.10 from its centre. station = pallet offset centres the
+# pallet on it (pallet +-0.0875 inside +-0.10); carriage 9.5 mm and mast 30 mm outside the front face, tips at
+# -0.078 (22 mm before the back face). (0.27 left the pallet 67.5 mm over the front edge, centre 2 cm from it.)
+station_dock_offset: 0.19
 station_contact_tol: 0.05
 standoff: 0.45
 rack_standoff: 0.45
@@ -20,8 +28,8 @@ max_angular: 0.5                   # MoveToPoint (default 0.65 rad/s); TEB max_v
 dock_pos_tolerance: 0.01
 entry_lat_tol: 0.004
 fork_tip: 0.268                    # drive_center -> fork tips (xstack_mini.urdf)
-# Tips reach the pocket at fork_tip + pallet half depth (0.0875) - pallet_dock_offset = 0.185 m to go;
-# check 6-7 cm before that (0.20 m of the 0.45 m standoff is left to correct the line).
+# Tips reach the pocket at fork_tip + pallet half depth (0.0875) - pallet_dock_offset = 0.1655 m to go;
+# check ~8 cm before that (0.20 m of the 0.45 m standoff is left to correct the line).
 entry_along: 0.25
 undock_speed: 0.05
 undock_tolerance: 0.02

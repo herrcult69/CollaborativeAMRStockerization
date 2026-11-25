@@ -77,7 +77,9 @@ truth), move_base state and time. `--set-initial x,y,yawdeg` re-initialises AMCL
 The pose is reset per trial by restarting the player with `-startPose` = the rack stage pose of the package
 (dock stop + standoff 0.45 m, dock heading) shifted `lat` mm left of the pallet axis and turned `yaw` deg.
 Each trial runs the existing docking path, `test_dock_reverse.launch robot_profile:=mini skip_staging:=true
-stop_after_insert:=true` (entry lift, line-following reverse, entry check + retries), on `/odom` only.
+stop_after_insert:=true` (entry lift, line-following reverse, entry check + retries), on `/odom` only, then
+(unless `--no-lift`) lifts to the pick height (entry + `pick_rise`: tier 1 q 0.045, tier 2 q 0.153) via
+`/lift_cmd` and checks the pallet rose.
 
 Setup A only (keep it running for the whole sweep). Host, PowerShell:
 ```powershell
@@ -92,9 +94,24 @@ One trial by hand (container, player already started at the printed pose):
 python3 dock_trial.py package_3 --lat-mm 10 --yaw-deg -2 --print-start-pose   # -> x,y,yawdeg for -startPose
 python3 dock_trial.py package_3 --lat-mm 10 --yaw-deg -2 --tag gt
 ```
-Success = docking node COMPLETE, ground truth lateral error of drive_center and of the fork tips <= 5 mm,
-yaw error <= 2 deg, depth within 20 mm of the dock stop, and pallet not pushed (`pallet_moved_mm`, only with
-`--pallet-topic` / `-PalletTopic`; the player does not publish pallet poses yet, so it reads `n/a`).
+Ground truth from the player (JSON `std_msgs/String`, parsed by `gt_json.py`):
+- `/ground_truth/pallets` `{"Mini_Pallet_A1_T1": [x, y, z, yaw_deg], ...}`: key = the locations `unity:`
+  field without `Pallets/` (package -> key via `locations_mini_dorm.yaml`).
+- `/ground_truth/fork_contacts`: cumulative contact starts per `"<robot link>|<object>"` pair, plus `max_impulse`.
+  The trial snapshots both before the run, after the insertion and after the lift, and judges the differences.
+
+Success = all of:
+- docking node COMPLETE; ground truth lateral error of drive_center and of the fork tips <= 5 mm, yaw error
+  <= 2 deg, depth within 20 mm of the dock stop (`pallet_dock_offset` 0.19: carriage 9.5 mm outside the rack);
+- pallet not pushed before the lift: moved <= 3 mm and <= 1 deg (`pallet_dx_mm`, `pallet_dy_mm`, `pallet_dyaw_deg`);
+- no new bad contact: during insertion `*_fork_link|*Runner_*`, `*|*LoadBox`, `mast_link|*`,
+  `fork_carriage_link|*`, `*|*Post_*`; during the lift the same except `*_fork_link|*TopDeck` (that is the pick).
+  Other new pairs (e.g. a wheel against a wall) are listed in `new_contacts` but do not fail the trial;
+- with the lift: the pallet rose >= 5 mm (`pallet_rise_mm`, expected ~10).
+CSV columns added: `new_contacts`, `bad_contacts` (`pair:n;...`), `max_impulse` (N*s), `pallet_dx/dy_mm`,
+`pallet_dyaw_deg`, `pushed`, `pick_q`, `pallet_rise_mm`, `lifted`. A missing topic (older player) gives `n/a`
+instead of a failure. `--pallet-topic` / `-PalletTopic` switches to a legacy Odometry / PoseStamped pose topic.
+If `results/dock_sweep.csv` has the old columns it is renamed to `dock_sweep.csv.old1` first.
 Packages (from `locations_mini_dorm.yaml`): tier 1 `package_2` (A2), `package_3` (A1), `package_5` (B1);
 tier 2 `package_1` (A3), `package_4` (A1, above package_3), `package_6` (B2).
 
@@ -108,8 +125,11 @@ Then restart the player and repeat with `package:=package_1` (tier 2, `--tag tie
 `station_1`; the mission uses `config/mission_mini.yaml` (heights, detectors, dock path) and
 `config/locations_mini_dorm.yaml`. Picked slots are remembered on the master across runs: after restarting the
 player, reset them with `rosparam set /warehouse_inventory/empty "[]"`.
-Success = the mission logs `SUCCESS: MILESTONE 2 MISSION COMPLETE!` and ground truth ends at the station stage
-(<= 0.10 m). The deposit itself (`deposit_err_m`) needs a pallet pose topic; until then check it in the player.
+Success = the mission logs `SUCCESS: MILESTONE 2 MISSION COMPLETE!`, ground truth ends at the station stage
+(<= 0.10 m), and the picked pallet (`/ground_truth/pallets`) rests on the station: centre within 0.03 m of the
+station centre (`station_dock_offset` = `pallet_dock_offset` = 0.19 centres it) and base within 10 mm of the
+0.12 m top (`deposit_err_m`, `deposit_dz_m`). New contacts over the whole run are reported (`new_contacts`,
+`bad_contacts`, `max_impulse`), not judged.
 
 ## Results
 `results/teleop_odom.csv`, `scan_selfhit.csv`, `amcl_goals.csv`, `dock_sweep.csv` (+ `dock_*.log` roslaunch

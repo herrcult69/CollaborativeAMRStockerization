@@ -39,6 +39,14 @@ def append_csv(name, row):
     """Append a dict row to results/<name>.csv (header written once)."""
     os.makedirs(RESULTS, exist_ok=True)
     path = os.path.join(RESULTS, name)
+    if os.path.exists(path):
+        with open(path, newline="") as f:
+            header = next(csv.reader(f), None)
+        if header != list(row):   # columns changed (newer harness): keep the old file aside
+            k = 1
+            while os.path.exists("%s.old%d" % (path, k)):
+                k += 1
+            os.rename(path, "%s.old%d" % (path, k))
     new = not os.path.exists(path)
     with open(path, "a", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(row))
@@ -82,6 +90,40 @@ class PoseTracker:
                     return self.pose
             time.sleep(0.02)
         return None
+
+
+class JsonTopic:
+    """Latest std_msgs/String of a ground-truth JSON topic, parsed with parse(text) (see gt_json.py)."""
+
+    def __init__(self, topic, parse):
+        import rospy
+        from std_msgs.msg import String
+        self.topic, self.parse = topic, parse
+        self.lock = threading.Lock()
+        self.value, self.count = None, 0
+        self.sub = rospy.Subscriber(topic, String, self._cb, queue_size=1)
+
+    def _cb(self, msg):
+        try:
+            v = self.parse(msg.data)
+        except (ValueError, KeyError, TypeError, IndexError):
+            return
+        with self.lock:
+            self.value = v
+            self.count += 1
+
+    def fresh(self, timeout):
+        """Wait (wall clock) for a message newer than now; returns its parsed value, or the last one / None."""
+        with self.lock:
+            start = self.count
+        t_end = time.monotonic() + timeout
+        while time.monotonic() < t_end:
+            with self.lock:
+                if self.count > start:
+                    return self.value
+            time.sleep(0.02)
+        with self.lock:
+            return self.value
 
 
 def pose_error(a, b):
