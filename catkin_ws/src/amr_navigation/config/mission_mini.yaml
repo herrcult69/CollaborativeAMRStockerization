@@ -43,14 +43,21 @@ entry_lift_speed: 0.02
 fine_lift_speed: 0.02
 handover_radius: 0.15              # move_base -> MoveToPoint (default 0.5 m; the arena is 1.8 x 3.0 m)
 
-# Load face detector (pallet_detect.detect_load_face)
+# ---- Pallet / station detection under lidar noise (brief #5, tools/mini_sim/detect_noise_eval.py) ----
+# Offline evaluation on synthetic C1 scans of the Mini_Dorm scene, Gaussian range noise sigma, robot +-20 mm / +-3 deg
+# at the stage, AMCL error +-20 mm / +-1 deg on the expected pose; mission-style aggregation; p95 errors:
+#   sigma 0.01: tier 1 + tier 2 (rack legs) 100 %, fork 3.1 mm, depth 2.5 mm; station 100 %, 1.0 mm
+#   sigma 0.02: tier 1 98 % / tier 2 99 %, fork 4.2 mm, depth 5.5 mm; station 100 %, 2.1 mm
+# With the old values: rack legs 1.5 % at sigma 0.01 and 0 % at 0.02 (live test 6 failed with 1/5 scans).
+# Load face detector (pallet_detect.detect_load_face): used with detect_mode load_face / detect_mode_floor
 load_width: 0.175
 load_face_offset: 0.075
 load_face:
   min_gap: 0.015
   roi_lateral: 0.15
   roi_depth: 0.10
-  max_rms: 0.02                    # real C1 is noisier than the sim (plan 6.2)
+  max_rms: 0.03                    # real C1 is noisier than the sim (plan 6.2); was 0.02
+  outlier: 0.04                    # default 0.015 dropped most of a 1-2 cm noisy face
 # Rack leg detector (detect_rack_legs): 30 mm posts, 0.25 m bay pitch, front faces 0.10 m ahead of the pallet centre
 rack_legs:
   span: 0.25
@@ -59,10 +66,27 @@ rack_legs:
   # tier-1 load faces stand 22.5 mm beside the posts at the scan height: 0.03 merged post + load into one
   # too-wide segment (test 6: 0 leg candidates); 0.015 splits them
   min_gap: 0.015
+  # 30 mm posts give ~4 rays each at 0.5 m. With noise the frontmost point is an outlier: the default face
+  # (points within front_band of it, mean depth) was biased 16 mm toward the robot at sigma 0.02, more than the
+  # carriage's 9.5 mm clearance to the rack. face_median uses the median depth instead (0.08 mm bias noise-free).
+  face_median: 1
+  front_band: 0.03
+  min_points: 3
 # Station detector (detect_station)
 station_detect:
   width: 0.30
   face_offset: 0.10
+  outlier: 0.04
+  max_rms: 0.03
+# Repeated-scan agreement (milestone2_mission.detect_pallet, rack and station): average 40 scans (~4-6 s standing),
+# >= 14 must detect, a single scan may lie up to 40 mm / 10 deg from the mean (an outlier gate; the mean is used).
+# The old 5 scans / 5 mm / 1 deg rejected nearly every noisy set: yaw from two posts 0.25 m apart is ~1.6 deg
+# per scan at sigma 0.01.
+detect_agree:
+  scans: 40
+  min_found: 14
+  max_spread: 0.04
+  max_spread_yaw: 10.0
 
 # Lift (fork bottom = 5 mm + q, travel 0..0.170, lead screw ~20 mm/s)
 lift_speed: 0.02

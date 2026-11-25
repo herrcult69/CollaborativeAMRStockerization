@@ -135,6 +135,7 @@ def run_dock_test():
         entry_along=dp["entry_along"],
         fork_tip=dp["fork_tip"],
         k_lat=dp["lat_gain"],
+        retry_speed=dp["undock_speed"],
         label="Pallet Insertion"
     )
     if not ok or rospy.is_shutdown():

@@ -14,14 +14,37 @@ import math
 # Detector settings a mission may override with ROS params (~load_face/<k>, ~rack_legs/<k>, ~station_detect/<k>).
 # Values equal the function defaults below (tests check this); robot profiles change them in a yaml.
 # The load face width / face_offset come from the mission's existing ~load_width / ~load_face_offset.
-LOAD_FACE_PARAMS = dict(min_gap=0.03, roi_lateral=0.30, roi_depth=0.20, max_rms=0.01)
-RACK_LEG_PARAMS = dict(span=0.42, leg_width=0.08, leg_offset=0.19, min_gap=0.03)
-STATION_PARAMS = dict(width=0.60, face_offset=0.40)
+LOAD_FACE_PARAMS = dict(min_gap=0.03, roi_lateral=0.30, roi_depth=0.20, max_rms=0.01, outlier=0.015, width_tol=0.05,
+                        min_points=10)
+RACK_LEG_PARAMS = dict(span=0.42, leg_width=0.08, leg_offset=0.19, min_gap=0.03, front_band=0.012, width_tol=0.03,
+                       min_points=4, face_median=0.0)
+STATION_PARAMS = dict(width=0.60, face_offset=0.40, outlier=0.015, max_rms=0.01)   # last two: detect_load_face
+# How a mission combines repeated scans (~detect_agree/<k>, milestone2_mission.detect_pallet): scans taken, how many
+# must detect, and how far a single scan's pose may lie from their mean (m / deg). Defaults = the old hardcoded values.
+AGREE_PARAMS = dict(scans=5, min_found=3, max_spread=0.005, max_spread_yaw=1.0)
 
 
 def detector_kwargs(get_param, prefix, defaults):
     """{name: float(get_param(prefix + name, default))} for keyword arguments of a detector."""
     return {k: float(get_param(prefix + k, v)) for k, v in defaults.items()}
+
+
+def aggregate_detections(found, min_found=3, max_spread=0.005, max_spread_yaw=1.0):
+    """
+    Combine per-scan detections [(x, y, yaw_deg), ...] (robot standing still) into one pose.
+    :return: ((x, y, yaw_deg) mean, None), or (None, reason) when fewer than min_found scans detected it or a
+             single scan lies more than max_spread (m) / max_spread_yaw (deg) from the mean.
+    """
+    if len(found) < min_found:
+        return None, "%d scans found it (need %d)" % (len(found), min_found)
+    n = float(len(found))
+    mx, my = sum(p[0] for p in found) / n, sum(p[1] for p in found) / n
+    myaw = sum(p[2] for p in found) / n
+    spread = max(math.hypot(p[0] - mx, p[1] - my) for p in found)
+    spread_yaw = max(abs(p[2] - myaw) for p in found)
+    if spread > max_spread or spread_yaw > max_spread_yaw:
+        return None, "scans disagree (%.1f mm, %.2f deg)" % (spread * 1000.0, spread_yaw)
+    return (mx, my, myaw), None
 
 
 def scan_to_points(ranges, angle_min, angle_increment, range_min, range_max, tx, ty, tyaw):
@@ -150,12 +173,16 @@ def detect_station(points, exp_x, exp_y, exp_dock_yaw_deg, width=0.60, face_offs
 
 def detect_rack_legs(points, exp_x, exp_y, exp_dock_yaw_deg, span=0.42, leg_width=0.08, leg_offset=0.19,
                      roi_lateral=0.36, roi_depth=0.15, min_gap=0.03, front_band=0.012, width_tol=0.03,
-                     span_tol=0.03, max_offset=0.10, max_yaw_deg=5.0, min_points=4):
+                     span_tol=0.03, max_offset=0.10, max_yaw_deg=5.0, min_points=4, face_median=0.0):
     """
     Find the bay of the pallet expected at (exp_x, exp_y) from the two floor runners ("legs") flanking it
     (Rack-DetectReady2: 0.08 m wide, 0.42 m pitch, under the bottom plank). The laser scans below the plank,
     so the signature is the same whether the bay holds a pallet or is empty.
     leg_offset: runner front faces, measured from the pallet centre toward the aisle.
+    face_median: 0 (default) takes each leg's face as the points within front_band of its frontmost point and
+    averages them; with range noise that frontmost point is an outlier and the depth comes out biased toward the
+    robot. 1 uses the median depth of the leg's points as the face and the median of the face points as its depth
+    (robust; the mini rack's 30 mm posts under 1-2 cm noise, tools/mini_sim/detect_noise_eval.py).
     Same frame and return convention as detect_load_face().
 
     :return: ((pallet_x, pallet_y, dock_yaw_deg), None) on success, or (None, reason) on failure.
@@ -181,15 +208,24 @@ def detect_rack_legs(points, exp_x, exp_y, exp_dock_yaw_deg, span=0.42, leg_widt
 
     # Keep only each runner's front face: its 0.40 m long sides add points along the inner edge only
     legs = []
+    def median(v):
+        v = sorted(v)
+        n = len(v)
+        return v[n // 2] if n % 2 else 0.5 * (v[n // 2 - 1] + v[n // 2])
+
     for cl in clusters:
-        front = max(depth(p) for p in cl)
-        face = [p for p in cl if depth(p) >= front - front_band]
+        if face_median:
+            front = median([depth(p) for p in cl])
+            face = [p for p in cl if abs(depth(p) - front) <= front_band]
+        else:
+            front = max(depth(p) for p in cl)
+            face = [p for p in cl if depth(p) >= front - front_band]
         if len(face) < min_points:
             continue
         lo, hi = lat(face[0]), lat(face[-1])
         if abs((hi - lo) - leg_width) > width_tol:
             continue
-        d = sum(depth(p) for p in face) / len(face)
+        d = median([depth(p) for p in face]) if face_median else sum(depth(p) for p in face) / len(face)
         m = 0.5 * (lo + hi)
         legs.append((fx + m * vx + d * ux, fy + m * vy + d * uy, m))
     pairs = [(a, b) for i, a in enumerate(legs) for b in legs[i + 1:]

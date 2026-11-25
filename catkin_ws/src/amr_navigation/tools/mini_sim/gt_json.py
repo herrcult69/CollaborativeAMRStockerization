@@ -84,6 +84,50 @@ def deposit_check(pallet, station, xy_tol=0.03, z_tol=0.01):
     return xy, dz, xy <= xy_tol and abs(dz) <= z_tol
 
 
+INSERT_START = ">>> STARTING PALLET REVERSE DOCKING"            # docking.PalletDockingController.dock_reverse
+INSERT_END = (">>> PALLET DOCK COMPLETE", ">>> PALLET DOCK FAILED")
+
+
+class InsertionWindows:
+    """
+    Split a mission's contacts into insertion windows (rack pick and station deposit reverses) from the docking
+    node's log lines. feed(text, counts) with every mission log line and the latest fork_contacts counts; close()
+    at the end. Contacts inside a window are judged with the dock_trial insert rules (BAD_INSERT); the rest
+    (driving, lifting, carrying on the deck) are only reported.
+    """
+
+    def __init__(self):
+        self.windows = []          # (label, before counts, after counts)
+        self._open = None
+
+    def feed(self, text, counts):
+        if counts is None:
+            return
+        if INSERT_START in text:
+            if self._open is not None:                     # a window left open (retries gave up): close it here
+                self.windows.append((self._open[0], self._open[1], dict(counts)))
+            self._open = (text.split(INSERT_START, 1)[1].strip(": ").strip(), dict(counts))
+        elif self._open is not None and any(m in text for m in INSERT_END):
+            self.windows.append((self._open[0], self._open[1], dict(counts)))
+            self._open = None
+
+    def close(self, counts):
+        if self._open is not None and counts is not None:
+            self.windows.append((self._open[0], self._open[1], dict(counts)))
+            self._open = None
+
+    def new(self):
+        """All contact starts inside insertion windows, summed."""
+        out = {}
+        for _, before, after in self.windows:
+            for pair, n in new_contacts(before, after).items():
+                out[pair] = out.get(pair, 0) + n
+        return out
+
+    def bad(self):
+        return bad_contacts(self.new(), "insert")
+
+
 def format_pairs(pairs):
     """{pair: n} -> "pair:n;pair:n" (CSV-safe, sorted), "" when empty."""
     return ";".join("%s:%d" % (p, n) for p, n in sorted(pairs.items()))

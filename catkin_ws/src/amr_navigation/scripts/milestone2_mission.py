@@ -25,9 +25,10 @@ from amr_navigation.move_to_point import MoveToPointController
 from amr_navigation.docking import (PalletDockingController, compute_dock_target_pose, compute_prestage_pose,
                                     dock_path_params, map_pose_to_odom)
 from amr_navigation.lift import LiftController
-from amr_navigation.locations import STACK_MAX_STEP, find_location, pick_unit
-from amr_navigation.pallet_detect import (LOAD_FACE_PARAMS, RACK_LEG_PARAMS, STATION_PARAMS, detect_load_face,
-                                         detect_rack_legs, detect_station, detector_kwargs, scan_to_points)
+from amr_navigation.locations import FLOOR_MAX_HEIGHT, STACK_MAX_STEP, find_location, pick_unit
+from amr_navigation.pallet_detect import (AGREE_PARAMS, LOAD_FACE_PARAMS, RACK_LEG_PARAMS, STATION_PARAMS,
+                                         aggregate_detections, detect_load_face, detect_rack_legs, detect_station,
+                                         detector_kwargs, scan_to_points)
 
 LIFT_MIN, LIFT_MAX = -0.02, 1.15  # lift_joint limits (xstack_amr.urdf / StackerController.maxLiftHeight); ~lift_min / ~lift_max
 INVENTORY_PARAM = "/warehouse_inventory/empty"  # names of picked packages, i.e. empty slots
@@ -54,11 +55,14 @@ def snapshot_map_to_odom(tf_buffer, nav, settle, label):
     return dx, dy, dth
 
 
-def detect_pallet(tf_buffer, expected, detect, scans=5, what="PALLET"):
+def detect_pallet(tf_buffer, expected, detect, agree=None, what="PALLET"):
     """
     Measure the pallet (or station) with detect(points, x, y, dock_yaw_deg) -> (pose, why) in odom over several
     scans (robot standing still, facing it). Returns (x, y, dock_yaw_deg) in odom, or None after logging why.
+    :param agree: AGREE_PARAMS-style dict (scans, min_found, max_spread, max_spread_yaw); None = the defaults.
     """
+    agree = dict(AGREE_PARAMS, **(agree or {}))
+    scans = int(agree["scans"])
     rospy.sleep(0.5)
     found = []
     for _ in range(scans):
@@ -75,17 +79,12 @@ def detect_pallet(tf_buffer, expected, detect, scans=5, what="PALLET"):
             rospy.logwarn("[Detect] scan rejected: %s", why)
         else:
             found.append(pose)
-    if len(found) < 3:
-        rospy.logerr(">>> %s DETECTION FAILED: %d/%d scans found it.", what, len(found), scans)
+    # 3 mm range noise alone gives ~0.7 deg per scan (full-size rack); see AGREE_PARAMS / ~detect_agree
+    pose, why = aggregate_detections(found, int(agree["min_found"]), agree["max_spread"], agree["max_spread_yaw"])
+    if pose is None:
+        rospy.logerr(">>> %s DETECTION FAILED: %s (%d/%d scans found it).", what, why, len(found), scans)
         return None
-    n = float(len(found))
-    mx, my = sum(p[0] for p in found) / n, sum(p[1] for p in found) / n
-    myaw = sum(p[2] for p in found) / n
-    spread = max(math.hypot(p[0] - mx, p[1] - my) for p in found)
-    spread_yaw = max(abs(p[2] - myaw) for p in found)
-    if spread > 0.005 or spread_yaw > 1.0:  # 3 mm range noise alone gives ~0.7 deg per scan
-        rospy.logerr(">>> %s DETECTION FAILED: scans disagree (%.1f mm, %.2f deg).", what, spread * 1000.0, spread_yaw)
-        return None
+    mx, my, myaw = pose
     ux, uy = math.cos(math.radians(expected[2])), math.sin(math.radians(expected[2]))
     lat = -(mx - expected[0]) * uy + (my - expected[1]) * ux
     depth = (mx - expected[0]) * ux + (my - expected[1]) * uy
@@ -223,10 +222,15 @@ def run_mission():
     # rack_legs: lidar under the bottom plank sees the bay's floor runners (works on empty bays too);
     # load_face: lidar at load height sees the box front (pre-Variant robot)
     detect_mode = str(rospy.get_param("~detect_mode", "rack_legs")).strip().lower()
+    # Optional detector for floor (tier-1) pallets, e.g. load_face where the load box is at the scan height
+    detect_mode_floor = str(rospy.get_param("~detect_mode_floor", "")).strip().lower()
+    if detect_mode_floor and pallet_h <= float(rospy.get_param("~floor_max_height", FLOOR_MAX_HEIGHT)):
+        detect_mode = detect_mode_floor
     # Detector geometry: defaults = the full-size rack; the mini profile overrides them (config/mission_mini.yaml)
     face_kw = detector_kwargs(rospy.get_param, "~load_face/", LOAD_FACE_PARAMS)
     legs_kw = detector_kwargs(rospy.get_param, "~rack_legs/", RACK_LEG_PARAMS)
     station_kw = detector_kwargs(rospy.get_param, "~station_detect/", STATION_PARAMS)
+    agree = detector_kwargs(rospy.get_param, "~detect_agree/", AGREE_PARAMS)
     if detect_mode == "load_face":
         detect = lambda pts, x, y, yaw: detect_load_face(pts, x, y, yaw, width=load_width, face_offset=load_face_offset,
                                                          **face_kw)
@@ -284,7 +288,7 @@ def run_mission():
                 rospy.logwarn("Mission aborted at Rack Staging.")
                 return
             pallet_o = map_pose_to_odom(pallet_x, pallet_y, dock_yaw, *T)
-            det = detect_pallet(tf_buffer, pallet_o, detect)
+            det = detect_pallet(tf_buffer, pallet_o, detect, agree)
             if det is None:
                 nav.stop()
                 rospy.logerr("Mission aborted: pallet not confirmed by the laser.")
@@ -316,6 +320,7 @@ def run_mission():
             entry_along=dp["entry_along"],
             fork_tip=dp["fork_tip"],
             k_lat=dp["lat_gain"],
+            retry_speed=dp["undock_speed"],
             label="Rack Insertion"
         )
         if not ok or rospy.is_shutdown():
@@ -367,7 +372,7 @@ def run_mission():
             rospy.logwarn("Mission aborted at Stocker Staging.")
             return
         station_o = map_pose_to_odom(station_x, station_y, station_yaw, *T)
-        det = detect_pallet(tf_buffer, station_o, detect_st, what="STATION")
+        det = detect_pallet(tf_buffer, station_o, detect_st, agree, what="STATION")
         if det is None:
             nav.stop()
             rospy.logerr("Mission aborted: station not confirmed by the laser.")
@@ -386,7 +391,7 @@ def run_mission():
         if not ok or rospy.is_shutdown():
             rospy.logwarn("Mission aborted at Stocker Staging.")
             return
-        det = detect_pallet(tf_buffer, station_o, detect_st, what="STATION")
+        det = detect_pallet(tf_buffer, station_o, detect_st, agree, what="STATION")
         if det is None:
             nav.stop()
             rospy.logerr("Mission aborted: station not confirmed by the laser on the measured line.")
@@ -418,6 +423,7 @@ def run_mission():
         entry_along=dp["entry_along"],
         fork_tip=dp["fork_tip"],
         k_lat=dp["lat_gain"],
+        retry_speed=dp["undock_speed"],
         label="Station Reverse Docking"
     )
     if not ok or rospy.is_shutdown():

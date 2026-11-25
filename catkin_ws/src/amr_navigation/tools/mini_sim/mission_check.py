@@ -12,7 +12,10 @@ Success = the mission logged SUCCESS, at the end ground truth puts drive_center 
 the station: /ground_truth/pallets (JSON, key = locations `unity:` without "Pallets/") centre within --deposit-tol
 of the station centre and base within 10 mm of the station top. Without that topic (older player) the deposit is
 "n/a". --pallet-topic switches to a legacy Odometry / PoseStamped pose topic. Fork / body contacts over the run
-(/ground_truth/fork_contacts) are reported in the CSV, not judged.
+(/ground_truth/fork_contacts): during the insertions (from the docking node's "STARTING PALLET REVERSE DOCKING" to
+"PALLET DOCK COMPLETE/FAILED", rack pick and station deposit) the dock_trial insert rules apply and a bad contact
+fails the mission (fork|*Runner_*, *|*LoadBox, mast_link|*, fork_carriage_link|*, *|*Post_*); contacts over the rest
+of the run (driving, lifting, carrying: fork|TopDeck) are reported only.
   python3 mission_check.py --package package_2 [--station station_1] [--timeout 900] [--tag tier1]
 Prints RESULT lines, appends results/mission.csv. Exit code 0 = success.
 """
@@ -58,12 +61,16 @@ def main():
     gt = PoseTracker("/ground_truth/odom")
     state = {"legs": [], "end": None, "why": "", "t0": time.monotonic()}
     lock = threading.Lock()
+    contacts = JsonTopic("/ground_truth/fork_contacts", gt_json.parse_contacts)
+    windows = gt_json.InsertionWindows()     # rack pick + station deposit reverses (docking node log lines)
 
     def on_log(msg):
         if msg.name != args.node:
             return
         text = msg.msg.strip()
         with lock:
+            latest = contacts.value
+            windows.feed(text, latest["counts"] if latest else None)
             if ">>> [LEG" in text:
                 state["legs"].append((text.split("]")[0].split("[")[-1], time.monotonic() - state["t0"]))
                 print("  %6.1fs %s" % (state["legs"][-1][1], text), flush=True)
@@ -78,7 +85,6 @@ def main():
         pallets = PoseTopicPallet(args.pallet_topic)
     else:
         pallets = JsonTopic("/ground_truth/pallets", gt_json.parse_pallets)
-    contacts = JsonTopic("/ground_truth/fork_contacts", gt_json.parse_contacts)
     c0 = contacts.fresh(3.0)
 
     def pallet_now():
@@ -103,22 +109,33 @@ def main():
     deposit, deposit_dz, deposit_ok = "n/a", "n/a", "n/a"
     if p1 is not None:
         deposit, deposit_dz, deposit_ok = gt_json.deposit_check(p1, st, xy_tol=args.deposit_tol)
-    # Contacts over the whole run (reported, not judged: carrying makes fork|TopDeck contacts)
+    # Contacts: during the insertions (rack pick, station deposit) judged with the dock_trial insert rules and
+    # failing the mission; over the rest of the run (driving, lifting, carrying on the deck) only reported.
     c1 = contacts.fresh(3.0)
+    with lock:
+        windows.close(c1["counts"] if c1 else None)
+        insert_new, insert_bad = windows.new(), windows.bad()
     new = gt_json.new_contacts(c0["counts"], c1["counts"]) if c0 and c1 else None
-    bad = gt_json.bad_contacts(new, "lift") if new is not None else None
-    ok = bool(state["end"]) and stage_err <= args.stage_tol and deposit_ok is not False
+    other = gt_json.bad_contacts(new, "lift") if new is not None else None
+    have_contacts = c0 is not None and c1 is not None
+    ok = (bool(state["end"]) and stage_err <= args.stage_tol and deposit_ok is not False
+          and not (have_contacts and insert_bad))
     why = state["why"] or ("timeout" if state["end"] is None else "")
     if deposit_ok is False and not why:
         why = "pallet not on the station"
+    if have_contacts and insert_bad and not why:
+        why = "bad contact during insertion"
     row = dict(tag=args.tag, package=args.package, tier=("2" if float(pk["height"]) > 0.09 else "1"),
                station=args.station, mission_ok=bool(state["end"]), time_s=duration,
                legs=";".join("%s@%.0f" % leg for leg in state["legs"]), stage_err_m=stage_err,
                pallet_start=("%.3f/%.3f/%.3f" % p0[:3]) if p0 else "n/a",
                pallet_end=("%.3f/%.3f/%.3f" % p1[:3]) if p1 else "n/a",
                deposit_err_m=deposit, deposit_dz_m=deposit_dz, deposit_ok=deposit_ok,
+               insertions=len(windows.windows),
+               insert_contacts=gt_json.format_pairs(insert_new) if have_contacts else "n/a",
+               insert_bad_contacts=gt_json.format_pairs(insert_bad) if have_contacts else "n/a",
                new_contacts=gt_json.format_pairs(new) if new is not None else "n/a",
-               bad_contacts=gt_json.format_pairs(bad) if bad is not None else "n/a",
+               other_flagged_contacts=gt_json.format_pairs(other) if other is not None else "n/a",
                max_impulse=c1["max_impulse"] if c1 else "n/a", ok=ok, why=why.replace(",", " "))
     append_csv("mission.csv", row)
     result_line("mission", **{k: (str(v).replace(" ", "_") if isinstance(v, str) else v) for k, v in row.items()})

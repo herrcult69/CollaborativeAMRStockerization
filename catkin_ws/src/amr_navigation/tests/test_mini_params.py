@@ -15,8 +15,9 @@ if os.path.isdir(_pkg_src) and _pkg_src not in sys.path:
 from amr_navigation import locations
 from amr_navigation.gate_logic import DEFAULTS as GATE_DEFAULTS
 from amr_navigation.lift import LIFT_STATE_TOL, lift_state_reached, wait_for_lift_state
-from amr_navigation.pallet_detect import (LOAD_FACE_PARAMS, RACK_LEG_PARAMS, STATION_PARAMS, detect_load_face,
-                                         detect_rack_legs, detect_station, detector_kwargs)
+from amr_navigation.pallet_detect import (AGREE_PARAMS, LOAD_FACE_PARAMS, RACK_LEG_PARAMS, STATION_PARAMS,
+                                         aggregate_detections, detect_load_face, detect_rack_legs, detect_station,
+                                         detector_kwargs)
 
 CONFIG = os.path.join(os.path.dirname(__file__), "..", "config")
 
@@ -35,20 +36,51 @@ class DetectorParamDefaults(unittest.TestCase):
         for table, fn in [(LOAD_FACE_PARAMS, detect_load_face), (RACK_LEG_PARAMS, detect_rack_legs),
                           (STATION_PARAMS, detect_station)]:
             defaults = signature_defaults(fn)
+            if fn is detect_station:   # detect_station passes the face-fit settings on to detect_load_face
+                defaults = dict(signature_defaults(detect_load_face), **defaults)
             for key, value in table.items():
                 self.assertEqual(defaults[key], value, "%s.%s" % (fn.__name__, key))
 
     def test_today_values(self):
-        self.assertEqual(LOAD_FACE_PARAMS, dict(min_gap=0.03, roi_lateral=0.30, roi_depth=0.20, max_rms=0.01))
-        self.assertEqual(RACK_LEG_PARAMS, dict(span=0.42, leg_width=0.08, leg_offset=0.19, min_gap=0.03))
-        self.assertEqual(STATION_PARAMS, dict(width=0.60, face_offset=0.40))
+        self.assertEqual(LOAD_FACE_PARAMS, dict(min_gap=0.03, roi_lateral=0.30, roi_depth=0.20, max_rms=0.01,
+                                                outlier=0.015, width_tol=0.05, min_points=10))
+        self.assertEqual(RACK_LEG_PARAMS, dict(span=0.42, leg_width=0.08, leg_offset=0.19, min_gap=0.03,
+                                               front_band=0.012, width_tol=0.03, min_points=4, face_median=0.0))
+        self.assertEqual(STATION_PARAMS, dict(width=0.60, face_offset=0.40, outlier=0.015, max_rms=0.01))
+        # the mission's old hardcoded agreement rule: 5 scans, >= 3 found, 5 mm / 1 deg
+        self.assertEqual(AGREE_PARAMS, dict(scans=5, min_found=3, max_spread=0.005, max_spread_yaw=1.0))
 
     def test_detector_kwargs_defaults_and_override(self):
         self.assertEqual(detector_kwargs(lambda name, default: default, "~rack_legs/", RACK_LEG_PARAMS),
                          RACK_LEG_PARAMS)
         server = {"~rack_legs/span": "0.25", "~rack_legs/leg_width": 0.03}
         kw = detector_kwargs(lambda name, default: server.get(name, default), "~rack_legs/", RACK_LEG_PARAMS)
-        self.assertEqual(kw, dict(span=0.25, leg_width=0.03, leg_offset=0.19, min_gap=0.03))
+        self.assertEqual(kw, dict(RACK_LEG_PARAMS, span=0.25, leg_width=0.03))
+
+    def test_aggregate_detections(self):
+        found = [(1.000, 2.000, 90.0), (1.002, 2.001, 90.4), (0.999, 1.999, 89.8)]
+        pose, why = aggregate_detections(found, **{k: v for k, v in AGREE_PARAMS.items() if k != "scans"})
+        self.assertIsNone(why)
+        self.assertAlmostEqual(pose[0], 1.000333, places=5)
+        self.assertAlmostEqual(pose[2], 90.066667, places=5)
+        self.assertIsNone(aggregate_detections(found[:2], 3)[0])                          # too few
+        self.assertIsNone(aggregate_detections(found + [(1.010, 2.0, 90.0)], 3)[0])      # > 5 mm off the mean
+        self.assertIsNone(aggregate_detections(found + [(1.0, 2.0, 92.0)], 3)[0])        # > 1 deg off the mean
+        self.assertIsNotNone(aggregate_detections(found + [(1.0, 2.0, 92.0)], 3, 0.04, 10.0)[0])
+
+    def test_face_median_is_off_by_default_and_unbiased(self):
+        """face_median 0 = today's rack-leg face; 1 takes the median depth (noise-robust, mini)."""
+        self.assertEqual(signature_defaults(detect_rack_legs)["face_median"], 0.0)
+        step = 0.005
+        lat = lambda a, b: [a + i * step for i in range(int(round((b - a) / step)) + 1)]
+        pts = [(-l, 0.10) for s in (-1, 1) for l in lat(s * 0.125 - 0.015, s * 0.125 + 0.015)]
+        # one noisy point 25 mm in front of each post: the default face follows it, the median does not
+        pts += [(-s * 0.125, 0.125) for s in (-1, 1)]
+        kw = dict(span=0.25, leg_width=0.03, leg_offset=0.10, min_gap=0.015, front_band=0.03, min_points=3)
+        biased, _ = detect_rack_legs(pts, 0.0, 0.0, 90.0, **kw)
+        robust, _ = detect_rack_legs(pts, 0.0, 0.0, 90.0, face_median=1, **kw)
+        self.assertGreater(biased[1], 0.0025)          # depth (+y) pulled toward the robot (25 mm / 8 points)
+        self.assertAlmostEqual(robust[1], 0.0, places=4)
 
     def test_mini_rack_legs_need_the_small_gap(self):
         """Mini rack at the scan plane (test 6): 30 mm posts at lateral +-0.125, front faces 0.10 in front of the
@@ -69,6 +101,7 @@ class DetectorParamDefaults(unittest.TestCase):
     def test_mini_yaml_detector_keys_exist(self):
         mission = load_cfg("mission_mini.yaml")
         for section, table in [("load_face", LOAD_FACE_PARAMS), ("rack_legs", RACK_LEG_PARAMS),
+                               ("detect_agree", AGREE_PARAMS),
                                ("station_detect", STATION_PARAMS)]:
             self.assertLessEqual(set(mission[section]), set(table), section)
 

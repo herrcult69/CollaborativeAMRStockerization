@@ -49,6 +49,40 @@ class DockPathParams(unittest.TestCase):
         self.assertEqual(inspect.signature(reverse_line_command).parameters["k_lat"].default, 2.5)
         self.assertEqual(dock_path_params(lambda name, default: default), DOCK_PATH_DEFAULTS)
 
+    def test_retry_pull_out_uses_the_retry_speed(self):
+        """dock_reverse's pull-out before a retry used undock()'s hardcoded 0.10 m/s; it now takes retry_speed
+        (default 0.10, so xstack is unchanged; the mission passes the dock-path undock_speed, mini 0.05)."""
+        import time
+        import types
+        from amr_navigation import docking
+        self.assertEqual(inspect.signature(PalletDockingController.dock_reverse).parameters["retry_speed"].default,
+                         DOCK_PATH_DEFAULTS["undock_speed"])
+        stamp = 100.0
+        fake = types.SimpleNamespace(
+            Rate=lambda hz: types.SimpleNamespace(sleep=lambda: None), is_shutdown=lambda: False,
+            get_time=lambda: stamp, Time=types.SimpleNamespace(now=lambda: types.SimpleNamespace(to_sec=lambda: stamp)),
+            loginfo=lambda *a, **k: None, logwarn=lambda *a, **k: None, logerr=lambda *a, **k: None,
+            loginfo_throttle=lambda *a, **k: None)
+        real = docking.rospy
+        docking.rospy = fake
+        try:
+            for kwargs, expected in [(dict(), 0.10), (dict(retry_speed=0.05), 0.05)]:
+                ctl = PalletDockingController.__new__(PalletDockingController)
+                ctl.lock = docking.threading.Lock()
+                ctl.receipt_timeout, ctl.clock_skew_tolerance = 1.5, 1.0
+                ctl.default_dock_speed, ctl.default_tolerance = 0.05, 0.01
+                ctl.pub = types.SimpleNamespace(publish=lambda msg: None)
+                # 0.3 m in front of the stop on the dock line (yaw 0), 50 mm to the side: the entry check fails
+                ctl.sample = (0.3, 0.05, 0.0, time.monotonic(), stamp)
+                calls = []
+                ctl.undock = lambda *a, **k: calls.append(k) or False
+                ok = ctl.dock_reverse(0.0, 0.0, dock_yaw=0.0, entry_lat_tol=0.004, entry_along=0.5, **kwargs)
+                self.assertFalse(ok)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0]["speed"], expected)
+        finally:
+            docking.rospy = real
+
     @staticmethod
     def simulate_reverse(lat0, yaw0_deg, k_lat, run, v=0.05, dt=0.05, w_lag=0.1):
         """Kinematic unicycle reversing along +x (line yaw 0, target behind) with reverse_line_command; the
@@ -234,6 +268,30 @@ class PlaceholderMap(unittest.TestCase):
             self.assertGreaterEqual(clearance, 0.36, (x, y))
 
 
+class NoiseRobustDetection(unittest.TestCase):
+    """mission_mini.yaml detector + agreement values on synthetic noisy C1 scans (tools/mini_sim/detect_noise_eval.py):
+    the brief #5 target at sigma 0.01 (>= 95 % detected, pose well inside the 5 mm fork clearance)."""
+
+    def test_sigma_1cm(self):
+        import detect_noise_eval as ev
+        mission = cfg("mission_mini.yaml")
+        loc = cfg("locations_mini_dorm.yaml")
+        subset = {"stations": loc["stations"],
+                  "packages": {k: loc["packages"][k] for k in ("package_3", "package_1")}}   # tier 1, tier 2
+        agree = mission["detect_agree"]
+        for mode in ("rack_legs", "station"):
+            cases = ev.build_cases(mission, subset, [0.0, 20.0], [0.0], mode)
+            r = ev.evaluate(cases, mission, mode, {}, agree, 0.01, 8, 0.02, 1.0, seed=3)
+            self.assertGreaterEqual(r["rate"], 0.95, (mode, r))
+            self.assertLess(r["fork"], 0.004, (mode, r))
+            self.assertLess(r["depth"], 0.006, (mode, r))      # carriage clearance to the rack: 9.5 mm
+        # the old values fail it: that is what live test 6 saw (1/5 scans)
+        old = dict(mission, rack_legs={k: v for k, v in mission["rack_legs"].items()
+                                       if k in ("span", "leg_width", "leg_offset", "min_gap")})
+        cases = ev.build_cases(old, subset, [0.0], [0.0], "rack_legs")
+        self.assertLess(ev.evaluate(cases, old, "rack_legs", {}, {}, 0.01, 8, 0.02, 1.0, seed=3)["rate"], 0.5)
+
+
 class DockTrialStartPose(unittest.TestCase):
     def test_stage_pose_and_offsets(self):
         x, y, yaw, loc, m = dock_trial.start_pose("package_3", 0.0, 0.0)   # Rack A bay 1, dock heading 180
@@ -293,6 +351,32 @@ class GtJson(unittest.TestCase):
         self.assertEqual(gt_json.format_pairs(new), "left_fork_link|Mini_Pallet_A2_T1/Runner_C:5;"
                                                     "right_fork_link|Mini_Pallet_A2_T1/Runner_R:7")
         self.assertEqual(gt_json.format_pairs({}), "")
+
+    def test_insertion_windows(self):
+        """mission_check: contacts during the rack / station insertions are judged, the rest only reported."""
+        w = gt_json.InsertionWindows()
+        runner = "left_fork_link|Mini_Pallet_A3_T2/Runner_C"
+        deck = "left_fork_link|Mini_Pallet_A3_T2/TopDeck"
+        walker = "base_link|Mini_Obstacle"
+        w.feed(">>> [LEG 1] move_base -> Rack Pre-Stage", {walker: 1})
+        w.feed(">>> STARTING PALLET REVERSE DOCKING: Rack Insertion", {walker: 2})
+        w.feed("[Rack Insertion] Remaining: 0.2m", {walker: 2})
+        w.feed(">>> PALLET DOCK COMPLETE: Rack Insertion at (2.36, 0.61)", {walker: 2, runner: 1})
+        w.feed("[LiftController] Moving lift", {walker: 2, runner: 1, deck: 1})              # lift: not judged
+        w.feed(">>> STARTING PALLET REVERSE DOCKING: Station Reverse Docking", {walker: 5, runner: 3, deck: 1})
+        self.assertEqual([x[0] for x in w.windows], ["Rack Insertion"])
+        w.close({walker: 5, runner: 3, deck: 2})                                              # left open: closed at the end
+        self.assertEqual([x[0] for x in w.windows], ["Rack Insertion", "Station Reverse Docking"])
+        self.assertEqual(w.new(), {runner: 1, deck: 1})
+        self.assertEqual(w.bad(), {runner: 1})                                                 # the runner hit fails it
+        clean = gt_json.InsertionWindows()
+        clean.feed(">>> STARTING PALLET REVERSE DOCKING: Rack Insertion", {})
+        clean.feed(">>> PALLET DOCK FAILED (stalled): Rack Insertion", {walker: 4})
+        self.assertEqual(clean.bad(), {})                                                      # walker: reported only
+        none = gt_json.InsertionWindows()
+        none.feed(">>> STARTING PALLET REVERSE DOCKING: x", None)                              # no contact topic
+        none.close(None)
+        self.assertEqual(none.windows, [])
 
     def test_pushed_threshold(self):
         a = (2.55, 0.36, 0.02, 180.0)

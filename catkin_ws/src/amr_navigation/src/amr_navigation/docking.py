@@ -177,7 +177,7 @@ class PalletDockingController:
 
     def dock_reverse(self, target_x, target_y, dock_yaw=None, speed=None, pos_tolerance=None, label="Pallet Insertion", fork_offset=0.0,
                      entry_lat_tol=None, entry_along=0.50, fork_tip=0.54, retries=2, contact_tol=None,
-                     stall_timeout=1.5, k_lat=2.5):
+                     stall_timeout=1.5, k_lat=2.5, retry_speed=0.10):
         """
         Reverse into the pallet pocket towards (target_x, target_y), steering drive_center onto
         the pallet axis (dock_yaw through the target) and forbidding in-place spinning.
@@ -201,6 +201,7 @@ class PalletDockingController:
                             mission can lower the pallet. Any other stall stops and fails instead of pushing on.
         :param stall_timeout: Seconds (sim time) without 5 mm of progress before the approach counts as stalled.
         :param k_lat: Lateral gain of the line controller (reverse_line_command), 1/m.
+        :param retry_speed: Forward speed (m/s) of the pull-out before a retry (undock), e.g. the dock-path undock_speed.
         """
         tx = float(target_x)
         ty = float(target_y)
@@ -304,7 +305,8 @@ class PalletDockingController:
                         return False
                     attempts += 1
                     # Pull forward to where this approach started, then reverse again
-                    if not self.undock(start_x, start_y, dock_yaw=math.degrees(locked_yaw_rad), label=label + " Retry Pull-out"):
+                    if not self.undock(start_x, start_y, dock_yaw=math.degrees(locked_yaw_rad), speed=retry_speed,
+                                       label=label + " Retry Pull-out"):
                         return False
                     watch.reset(rospy.get_time())
                     continue

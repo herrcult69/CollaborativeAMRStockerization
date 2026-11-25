@@ -131,8 +131,21 @@ player, reset them with `rosparam set /warehouse_inventory/empty "[]"`.
 Success = the mission logs `SUCCESS: MILESTONE 2 MISSION COMPLETE!`, ground truth ends at the station stage
 (<= 0.10 m), and the picked pallet (`/ground_truth/pallets`) rests on the station: centre within 0.03 m of the
 station centre (`station_dock_offset` = `pallet_dock_offset` = 0.19 centres it) and base within 10 mm of the
-0.12 m top (`deposit_err_m`, `deposit_dz_m`). New contacts over the whole run are reported (`new_contacts`,
-`bad_contacts`, `max_impulse`), not judged.
+0.12 m top (`deposit_err_m`, `deposit_dz_m`), and no bad contact during an insertion. Insertions (rack pick and
+station deposit) are the windows from the docking node's `STARTING PALLET REVERSE DOCKING` to `PALLET DOCK
+COMPLETE/FAILED`; inside them the dock_trial insert rules apply (`insert_contacts`, `insert_bad_contacts`). Contacts
+over the rest of the run (driving, lifting, carrying on the deck) are reported only (`new_contacts`,
+`other_flagged_contacts`, `max_impulse`).
+
+## Offline: detection under lidar noise (`detect_noise_eval.py`)
+No ROS / Unity needed (host: `uv run --with pyyaml python detect_noise_eval.py [--trials 40] [--tune]`). It ray casts
+the Mini_Dorm scene at the scan plane from the builder constants (as `make_placeholder_map.py`), adds Gaussian range
+noise (`--sigmas 0,0.005,0.01,0.02`), puts the robot at every package's (and the station's) detection stage with
+lateral / yaw offsets, gives the detector an expected pose with an AMCL-like error, runs the mission's own detector and
+`aggregate_detections` over the configured number of scans, and reports detection rate and p95 lateral / depth / yaw /
+"fork" error (dock-line offset over the fork engagement). `--tune` tries the candidate settings at the bottom of the
+script. Output: `results/detect_noise_eval.csv`. The mini values in `mission_mini.yaml` (`rack_legs`, `load_face`,
+`station_detect`, `detect_agree`) come from it.
 
 ## Results
 `results/teleop_odom.csv`, `scan_selfhit.csv`, `amcl_goals.csv`, `dock_sweep.csv` (+ `dock_*.log` roslaunch
