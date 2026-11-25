@@ -15,7 +15,7 @@ import math
 # Values equal the function defaults below (tests check this); robot profiles change them in a yaml.
 # The load face width / face_offset come from the mission's existing ~load_width / ~load_face_offset.
 LOAD_FACE_PARAMS = dict(min_gap=0.03, roi_lateral=0.30, roi_depth=0.20, max_rms=0.01)
-RACK_LEG_PARAMS = dict(span=0.42, leg_width=0.08, leg_offset=0.19)
+RACK_LEG_PARAMS = dict(span=0.42, leg_width=0.08, leg_offset=0.19, min_gap=0.03)
 STATION_PARAMS = dict(width=0.60, face_offset=0.40)
 
 

@@ -315,6 +315,7 @@ def run_mission():
             entry_lat_tol=dp["entry_lat_tol"],  # xstack: ~10 mm fork-to-block clearance per side
             entry_along=dp["entry_along"],
             fork_tip=dp["fork_tip"],
+            k_lat=dp["lat_gain"],
             label="Rack Insertion"
         )
         if not ok or rospy.is_shutdown():
@@ -416,6 +417,7 @@ def run_mission():
         entry_lat_tol=dp["entry_lat_tol"] if use_station_detection else None,  # centre and fork tips, as at the rack
         entry_along=dp["entry_along"],
         fork_tip=dp["fork_tip"],
+        k_lat=dp["lat_gain"],
         label="Station Reverse Docking"
     )
     if not ok or rospy.is_shutdown():

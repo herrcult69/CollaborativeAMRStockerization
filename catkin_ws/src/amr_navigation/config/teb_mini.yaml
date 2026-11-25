@@ -10,8 +10,11 @@ acc_lim_theta: 1.0
 footprint_model:
   type: "polygon"
   vertices: [[0.175, 0.115], [-0.27, 0.115], [-0.27, -0.115], [0.175, -0.115]]   # = robot_mini.yaml footprint
-min_obstacle_dist: 0.06
-inflation_dist: 0.15
+# Keep TEB out of velocity_gate's hold zone (gate_mini d_inner / d_hold_static 0.10 ahead of the nose): at 0.06
+# TEB drove the nose to 10 cm of the static box, the gate held, gave up and dropped a blocker on the goal (test 4).
+min_obstacle_dist: 0.12
+inflation_dist: 0.20
 
-xy_goal_tolerance: 0.06
+# Test 4 target: ground truth within 6 cm of the goal, which includes the AMCL error (~1-2 cm).
+xy_goal_tolerance: 0.04
 yaw_goal_tolerance: 0.15

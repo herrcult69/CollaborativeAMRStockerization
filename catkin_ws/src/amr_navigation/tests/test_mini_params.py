@@ -40,7 +40,7 @@ class DetectorParamDefaults(unittest.TestCase):
 
     def test_today_values(self):
         self.assertEqual(LOAD_FACE_PARAMS, dict(min_gap=0.03, roi_lateral=0.30, roi_depth=0.20, max_rms=0.01))
-        self.assertEqual(RACK_LEG_PARAMS, dict(span=0.42, leg_width=0.08, leg_offset=0.19))
+        self.assertEqual(RACK_LEG_PARAMS, dict(span=0.42, leg_width=0.08, leg_offset=0.19, min_gap=0.03))
         self.assertEqual(STATION_PARAMS, dict(width=0.60, face_offset=0.40))
 
     def test_detector_kwargs_defaults_and_override(self):
@@ -48,7 +48,23 @@ class DetectorParamDefaults(unittest.TestCase):
                          RACK_LEG_PARAMS)
         server = {"~rack_legs/span": "0.25", "~rack_legs/leg_width": 0.03}
         kw = detector_kwargs(lambda name, default: server.get(name, default), "~rack_legs/", RACK_LEG_PARAMS)
-        self.assertEqual(kw, dict(span=0.25, leg_width=0.03, leg_offset=0.19))
+        self.assertEqual(kw, dict(span=0.25, leg_width=0.03, leg_offset=0.19, min_gap=0.03))
+
+    def test_mini_rack_legs_need_the_small_gap(self):
+        """Mini rack at the scan plane (test 6): 30 mm posts at lateral +-0.125, front faces 0.10 in front of the
+        pallet centre, and the tier-1 load face (0.175 wide) 0.075 in front, only 22.5 mm beside each post."""
+        step = 0.005
+        lat = lambda a, b: [a + i * step for i in range(int(round((b - a) / step)) + 1)]
+        # expected pallet at the origin, dock yaw 90 deg: lateral axis = -x, depth axis = +y
+        pts = [(-l, 0.10) for s in (-1, 1) for l in lat(s * 0.125 - 0.015, s * 0.125 + 0.015)]
+        pts += [(-l, 0.075) for l in lat(-0.0875, 0.0875)]
+        mini = {k: v for k, v in load_cfg("mission_mini.yaml")["rack_legs"].items()}
+        pose, why = detect_rack_legs(pts, 0.0, 0.0, 90.0, **mini)
+        self.assertIsNotNone(pose, why)
+        self.assertAlmostEqual(pose[0], 0.0, places=3)
+        self.assertAlmostEqual(pose[1], 0.0, places=3)
+        mini["min_gap"] = RACK_LEG_PARAMS["min_gap"]            # the full-size default merges post + load
+        self.assertIsNone(detect_rack_legs(pts, 0.0, 0.0, 90.0, **mini)[0])
 
     def test_mini_yaml_detector_keys_exist(self):
         mission = load_cfg("mission_mini.yaml")

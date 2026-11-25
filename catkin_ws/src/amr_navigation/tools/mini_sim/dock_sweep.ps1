@@ -17,8 +17,9 @@
 #>
 param(
     [string]$Package = "package_3",
-    [double[]]$Lats = @(0, 5, -5, 10, -10, 15, -15),
-    [double[]]$Yaws = @(0, 2, -2, 4, -4),
+    # Comma-separated strings: "pwsh -File" passes "-Lats 0,10" as ONE string, which a [double[]] cannot bind
+    [string]$Lats = "0,5,-5,10,-10,15,-15",
+    [string]$Yaws = "0,2,-2,4,-4",
     [int]$WheelOdom = 0,
     [double]$ScanNoise = 0.0,
     [double]$TimeScale = 1.0,
@@ -53,9 +54,14 @@ if (-not ($nodes -match "unity_endpoint")) {
     throw "No /unity_endpoint in the container. Start: roslaunch amr_navigation mini_bringup.launch sim:=true"
 }
 
-$total = $Lats.Count * $Yaws.Count; $n = 0; $passed = 0
-foreach ($yaw in $Yaws) {
-    foreach ($lat in $Lats) {
+$inv = [System.Globalization.CultureInfo]::InvariantCulture
+$LatList = @($Lats -split '[,\s]+' | Where-Object { $_ -ne '' } | ForEach-Object { [double]::Parse($_, $inv) })
+$YawList = @($Yaws -split '[,\s]+' | Where-Object { $_ -ne '' } | ForEach-Object { [double]::Parse($_, $inv) })
+# Only one player may be connected: a leftover one would interleave its ground truth with this trial's
+Get-Process MiniDorm -ErrorAction SilentlyContinue | Stop-Process -Force
+$total = $LatList.Count * $YawList.Count; $n = 0; $passed = 0
+foreach ($yaw in $YawList) {
+    foreach ($lat in $LatList) {
         $n++
         $pose = (Invoke-Ros "python3 dock_trial.py $Package --lat-mm $lat --yaw-deg $yaw --print-start-pose" | Select-Object -Last 1).Trim()
         if ($pose -notmatch '^-?[\d.]+,-?[\d.]+,-?[\d.]+$') { throw "bad start pose from dock_trial.py: '$pose'" }

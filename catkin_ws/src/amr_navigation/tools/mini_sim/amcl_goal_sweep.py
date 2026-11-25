@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Plan s7 test 4: send N move_base goals across the free arena and record, after each goal, the AMCL pose
-(/amcl_pose) against ground truth (/ground_truth/odom) and ground truth against the goal. Target: final
+(TF map->drive_center, i.e. AMCL map->odom + odom) against ground truth (/ground_truth/odom) and ground truth against the goal. Target: final
 ground-truth position within --tol (0.06 m) of the goal.
 
 Needs: player (-obstacle 0 recommended) + mini_bringup sim:=true + warehouse_localization + warehouse_navigation,
@@ -17,6 +17,7 @@ import threading
 
 import actionlib
 import rospy
+import tf2_ros
 import yaml
 from actionlib_msgs.msg import GoalStatus
 from geometry_msgs.msg import PoseWithCovarianceStamped
@@ -72,6 +73,8 @@ def main():
         goals = yaml.safe_load(f)["goals"]
     goals = [goals[i % len(goals)] for i in range(args.n)]
     gt, amcl = PoseTracker("/ground_truth/odom"), AmclPose()
+    tf_buf = tf2_ros.Buffer()
+    tf2_ros.TransformListener(tf_buf)
     if gt.wait(30.0) is None:
         result_line("amcl_goals", tag=args.tag, ok=False, why="no_/ground_truth/odom")
         return 1
@@ -102,14 +105,23 @@ def main():
         g, a = gt.get(), amcl.get()
         goal_err = math.hypot(g[0] - x, g[1] - y)
         goal_yaw_err = math.degrees(norm_angle(g[2] - math.radians(yaw)))
-        amcl_err = math.hypot(a[0] - g[0], a[1] - g[1]) if a else float("nan")
-        amcl_yaw_err = math.degrees(norm_angle(a[2] - g[2])) if a else float("nan")
+        # Localisation error = what navigation uses: TF map -> drive_center (AMCL map->odom applied to the current
+        # odom). /amcl_pose only changes on an AMCL update, so after the robot stops it lags by up to update_min_d.
+        try:
+            t = tf_buf.lookup_transform("map", "drive_center", rospy.Time(0), rospy.Duration(1.0))
+            m = (t.transform.translation.x, t.transform.translation.y, quat_yaw(t.transform.rotation))
+            amcl_err = math.hypot(m[0] - g[0], m[1] - g[1])
+            amcl_yaw_err = math.degrees(norm_angle(m[2] - g[2]))
+        except (tf2_ros.LookupException, tf2_ros.ConnectivityException, tf2_ros.ExtrapolationException):
+            amcl_err = amcl_yaw_err = float("nan")
+        amcl_pose_err = math.hypot(a[0] - g[0], a[1] - g[1]) if a else float("nan")
         ok = state == "SUCCEEDED" and goal_err <= args.tol
         passed += ok
         row = dict(tag=args.tag, goal=k, goal_x=float(x), goal_y=float(y), goal_yaw=float(yaw), state=state,
                    time_s=duration, gt_x=g[0], gt_y=g[1], gt_yaw_deg=math.degrees(g[2]),
                    goal_err_m=goal_err, goal_yaw_err_deg=goal_yaw_err, amcl_err_m=amcl_err,
-                   amcl_yaw_err_deg=amcl_yaw_err, amcl_sigma_m=a[3] if a else float("nan"), ok=ok)
+                   amcl_yaw_err_deg=amcl_yaw_err, amcl_pose_err_m=amcl_pose_err,
+                   amcl_sigma_m=a[3] if a else float("nan"), ok=ok)
         append_csv("amcl_goals.csv", row)
         result_line("amcl_goal", **row)
     result_line("amcl_goals", tag=args.tag, ok=passed == len(goals), passed=passed, total=len(goals))

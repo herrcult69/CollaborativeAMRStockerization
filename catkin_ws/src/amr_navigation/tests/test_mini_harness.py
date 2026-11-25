@@ -18,7 +18,8 @@ for p in (NAV / "src", NAV / "tools" / "mini_sim"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from amr_navigation.docking import DOCK_PATH_DEFAULTS, PalletDockingController, dock_path_params  # noqa: E402
+from amr_navigation.docking import (DOCK_PATH_DEFAULTS, PalletDockingController, dock_path_params,  # noqa: E402
+                                    reverse_line_command)
 import make_placeholder_map  # noqa: E402
 import dock_trial  # noqa: E402
 import gt_json  # noqa: E402
@@ -40,11 +41,45 @@ class DockPathParams(unittest.TestCase):
         self.assertEqual(DOCK_PATH_DEFAULTS, dict(
             dock_pos_tolerance=0.04, entry_lat_tol=0.008, entry_along=0.50, fork_tip=0.54, undock_speed=0.10,
             undock_tolerance=0.05, stage_tolerance=0.05, entry_lift_speed=0.06, fine_lift_speed=0.04,
-            handover_radius=0.50))
+            handover_radius=0.50, lat_gain=2.5))
         sig = inspect.signature(PalletDockingController.dock_reverse).parameters
         self.assertEqual(sig["entry_along"].default, DOCK_PATH_DEFAULTS["entry_along"])
         self.assertEqual(sig["fork_tip"].default, DOCK_PATH_DEFAULTS["fork_tip"])
+        self.assertEqual(sig["k_lat"].default, DOCK_PATH_DEFAULTS["lat_gain"])
+        self.assertEqual(inspect.signature(reverse_line_command).parameters["k_lat"].default, 2.5)
         self.assertEqual(dock_path_params(lambda name, default: default), DOCK_PATH_DEFAULTS)
+
+    @staticmethod
+    def simulate_reverse(lat0, yaw0_deg, k_lat, run, v=0.05, dt=0.05, w_lag=0.1):
+        """Kinematic unicycle reversing along +x (line yaw 0, target behind) with reverse_line_command; the
+        commanded w reaches the robot through a first-order lag w_lag (s). Returns (e_lat, e_yaw) after `run` m."""
+        x, y, yaw, w = 0.0, lat0, math.radians(yaw0_deg), 0.0
+        start = x
+        while start - x < run:
+            vc, wc, _, _, _ = reverse_line_command(x, y, yaw, -10.0, 0.0, 0.0, v, k_lat=k_lat)
+            w += (wc - w) * dt / w_lag
+            x += vc * math.cos(yaw) * dt
+            y += vc * math.sin(yaw) * dt
+            yaw += w * dt
+        return y, yaw
+
+    def test_mini_lat_gain_corrects_the_offsets_before_the_entry_check(self):
+        """Test 5 / 6: with k_lat 2.5, 10-15 mm starts were still > 4 mm off when the entry check ran 0.20 m later."""
+        m = cfg("mission_mini.yaml")
+        run = m["standoff"] - m["entry_along"]
+        for lat0 in (0.010, -0.015):
+            weak = abs(self.simulate_reverse(lat0, 0.0, 2.5, run)[0])
+            e_lat, e_yaw = self.simulate_reverse(lat0, 0.0, m["lat_gain"], run)
+            tip = abs(e_lat - m["fork_tip"] * math.sin(e_yaw))
+            self.assertGreater(weak, m["entry_lat_tol"], lat0)
+            self.assertLess(max(abs(e_lat), tip), m["entry_lat_tol"], lat0)
+        # no overshoot / oscillation over a full approach with the mini gain
+        lats = []
+        y = 0.015
+        for _ in range(9):
+            y, yaw = self.simulate_reverse(y, 0.0 if not lats else math.degrees(yaw), m["lat_gain"], 0.05)
+            lats.append(y)
+        self.assertTrue(all(v > -0.001 for v in lats), lats)
 
     def test_mini_values(self):
         m = cfg("mission_mini.yaml")
@@ -101,6 +136,20 @@ class LaunchArgs(unittest.TestCase):
                 self.assertIs(load(f, "xstack")["/use_sim_time"].value, True)
                 self.assertIs(load(f, "mini", ("use_sim_time:=false",))["/use_sim_time"].value, False)
         self.assertIs(load("mini_bringup.launch", None, ("sim:=false",))["/use_sim_time"].value, False)
+
+    def test_amcl_mini_model_only_for_mini(self):
+        x, mini = load("warehouse_localization.launch", "xstack"), load("warehouse_localization.launch", "mini")
+        for key, xv, mv in [("odom_model_type", "diff", "diff-corrected"), ("laser_max_beams", 60, 90),
+                            ("update_min_d", 0.1, 0.05), ("update_min_a", 0.1, 0.1)]:
+            self.assertEqual(x["/amcl/" + key].value, xv, key)
+            self.assertEqual(mini["/amcl/" + key].value, mv, key)
+        for key, value in cfg("amcl_mini.yaml").items():
+            self.assertEqual(mini["/amcl/" + key].value, value, key)
+            self.assertNotIn("/amcl/" + key, x)
+
+    def test_teb_keeps_out_of_the_gate_hold_zone(self):
+        teb, gate = cfg("teb_mini.yaml"), cfg("gate_mini.yaml")
+        self.assertGreater(teb["min_obstacle_dist"], max(gate["d_inner"], gate["d_hold_static"]))
 
     def test_gmapping_mini_overrides(self):
         mini, x = load("warehouse_mapping.launch", "mini"), load("warehouse_mapping.launch", "xstack")
@@ -159,9 +208,13 @@ class PlaceholderMap(unittest.TestCase):
         st = loc["stations"]["station_1"]
         self.assertEqual(self.cell(st["x"], st["y"]), 0)        # station drawn
         offset = cfg("mission_mini.yaml")["pallet_dock_offset"]
+        tier1 = [(q["x"], q["y"]) for q in loc["packages"].values() if q["height"] < 0.09]
         for name, p in loc["packages"].items():
-            # pallets are not drawn, and the robot can stand at the dock stop (pallet centre + offset along yaw)
-            self.assertEqual(self.cell(p["x"], p["y"]), 254, name)
+            # tier-1 load boxes are drawn (in the scan plane; unmapped they pulled AMCL a bay in test 4), so a bay's
+            # centre is occupied iff it holds a tier-1 pallet; tier-2 loads are above the scan plane
+            has_t1 = any(math.hypot(p["x"] - a, p["y"] - b) < 0.01 for a, b in tier1)
+            self.assertEqual(self.cell(p["x"], p["y"]), 0 if has_t1 else 254, name)
+            # the robot can stand at the dock stop (pallet centre + offset along yaw)
             yaw = math.radians(p["yaw"])
             self.assertEqual(self.cell(p["x"] + offset * math.cos(yaw), p["y"] + offset * math.sin(yaw)), 254, name)
             # rack posts 0.125 m to each side of a pallet, 0.085 m towards the aisle
@@ -172,10 +225,13 @@ class PlaceholderMap(unittest.TestCase):
 
     def test_sweep_goals_are_free(self):
         goals = yaml.safe_load((NAV / "tools/mini_sim/goals_mini_dorm.yaml").read_text())["goals"]
+        occupied = [(self.origin[0] + (c + 0.5) * self.res, self.origin[1] + (self.h - 1 - r + 0.5) * self.res)
+                    for r in range(self.h) for c in range(self.w) if self.px[r * self.w + c] == 0]
         for x, y, _ in goals:
-            for dx in (-0.12, 0.0, 0.12):
-                for dy in (-0.12, 0.0, 0.12):
-                    self.assertEqual(self.cell(x + dx, y + dy), 254, (x, y))
+            # turning clearance: footprint turn radius 0.293 m (tail 0.27, half width 0.115) + margin. A goal at
+            # 0.22 m wedged the tail on the static box while turning (test 4).
+            clearance = min(math.hypot(a - x, b - y) for a, b in occupied)
+            self.assertGreaterEqual(clearance, 0.36, (x, y))
 
 
 class DockTrialStartPose(unittest.TestCase):

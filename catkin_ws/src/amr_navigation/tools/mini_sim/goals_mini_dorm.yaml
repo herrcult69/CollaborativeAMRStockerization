@@ -3,13 +3,16 @@
 # Free arena with the robot footprint + 0.20 m inflation in mind: map x -0.35..2.65, y -0.90..0.90;
 # station x 0..0.30 / y >= 0.70, static box x 1.20..1.40 / y 0.35..0.55, Rack B x 1.40..1.93 / y <= -0.70,
 # Rack A front posts at x 2.465. The dynamic obstacle crosses at x 0.85 (run the sweep with -obstacle 0).
+# Every goal needs TURNING clearance, not just footprint clearance: the footprint's turn radius is 0.293 m
+# (tail 0.27, half width 0.115), so >= 0.36 m to the nearest map cell (tests/test_mini_harness.py checks it).
+# Test 4 (2026-11-26): [1.00, 0.30, 90] had 0.22 m; turning there wedged the tail on the static box.
 goals:
   - [0.50,  0.00,   0]
-  - [1.00,  0.30,  90]
+  - [0.75,  0.30,  90]
   - [1.00, -0.35,   0]
   - [1.80,  0.00, 180]
   - [2.00,  0.35,  90]
-  - [1.75,  0.30, 270]
+  - [1.85,  0.20, 270]   # was [1.75, 0.30]: too close to the static box for TEB min_obstacle_dist 0.12
   - [0.60, -0.45, 180]
   - [0.35,  0.25,   0]
   - [2.00, -0.30,   0]

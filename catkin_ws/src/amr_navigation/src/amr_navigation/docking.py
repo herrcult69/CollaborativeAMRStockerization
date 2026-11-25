@@ -78,6 +78,7 @@ DOCK_PATH_DEFAULTS = dict(
     entry_lift_speed=0.06,     # lift speed to the pocket entry height (m/s)
     fine_lift_speed=0.04,      # lift speed for pick / deposit moves at the rack or station (m/s)
     handover_radius=0.50,      # move_base -> MoveToPoint handover distance to the pre-stage goal (m)
+    lat_gain=2.5,              # dock_reverse line controller: tilt = atan(lat_gain * lateral error)
 )
 
 
@@ -176,7 +177,7 @@ class PalletDockingController:
 
     def dock_reverse(self, target_x, target_y, dock_yaw=None, speed=None, pos_tolerance=None, label="Pallet Insertion", fork_offset=0.0,
                      entry_lat_tol=None, entry_along=0.50, fork_tip=0.54, retries=2, contact_tol=None,
-                     stall_timeout=1.5):
+                     stall_timeout=1.5, k_lat=2.5):
         """
         Reverse into the pallet pocket towards (target_x, target_y), steering drive_center onto
         the pallet axis (dock_yaw through the target) and forbidding in-place spinning.
@@ -199,6 +200,7 @@ class PalletDockingController:
                             counts as docked: the robot touched the end stop, e.g. the station deck, so the
                             mission can lower the pallet. Any other stall stops and fails instead of pushing on.
         :param stall_timeout: Seconds (sim time) without 5 mm of progress before the approach counts as stalled.
+        :param k_lat: Lateral gain of the line controller (reverse_line_command), 1/m.
         """
         tx = float(target_x)
         ty = float(target_y)
@@ -261,7 +263,7 @@ class PalletDockingController:
                 return False
 
             dist_to_dock = math.hypot(tx - x, ty - y)
-            v_cmd, w_cmd, along, e_lat, e_yaw = reverse_line_command(x, y, yaw, tx, ty, locked_yaw_rad, v_max)
+            v_cmd, w_cmd, along, e_lat, e_yaw = reverse_line_command(x, y, yaw, tx, ty, locked_yaw_rad, v_max, k_lat=k_lat)
 
             # Stall guard: reversing but not getting closer, so something is in the way
             stalled = watch.stalled(along, rospy.get_time())

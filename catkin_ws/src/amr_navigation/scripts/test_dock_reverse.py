@@ -134,6 +134,7 @@ def run_dock_test():
         entry_lat_tol=dp["entry_lat_tol"],  # xstack: ~10 mm fork-to-block clearance per side
         entry_along=dp["entry_along"],
         fork_tip=dp["fork_tip"],
+        k_lat=dp["lat_gain"],
         label="Pallet Insertion"
     )
     if not ok or rospy.is_shutdown():

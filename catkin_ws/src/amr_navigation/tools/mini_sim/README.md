@@ -89,6 +89,9 @@ pwsh -File dock_sweep.ps1 -Package package_3 -WheelOdom 1 -Tag wheel
 pwsh -File dock_sweep.ps1 -Package package_4 -WheelOdom 0 -Tag gt_t2      # tier 2 (pick level from the height)
 ```
 Defaults: `-Lats 0,5,-5,10,-10,15,-15` (mm) `-Yaws 0,2,-2,4,-4` (deg), `-TimeScale 1`, `-ScanNoise 0`.
+`-Lats` / `-Yaws` are comma-separated strings (e.g. `-Lats "10,-10" -Yaws 0`), which works with `pwsh -File`.
+The script kills any running MiniDorm.exe first: two players on the endpoint interleave their ground truth.
+`-TimeScale 2` was checked live (brief #4): the 0/0 trial matches x1 within 0.5 mm.
 One trial by hand (container, player already started at the printed pose):
 ```bash
 python3 dock_trial.py package_3 --lat-mm 10 --yaw-deg -2 --print-start-pose   # -> x,y,yawdeg for -startPose

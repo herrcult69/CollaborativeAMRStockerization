@@ -1,0 +1,21 @@
+# XStack Mini AMCL model (robot_profile:=mini only), loaded into the amcl node by warehouse_localization.launch.
+# laser_max_beams / update_min_d / update_min_a are set in the launch file (node <param> tags win over this yaml).
+#
+# Test 4 (2026-11-26), Unity Mini_Dorm, ground-truth odom, map mini_dorm_01:
+#  - AMCL defaults (laser_sigma_hit 0.2, odom alphas 0.2, 60 beams, update 0.1 m / 0.1 rad): 2-6 cm, up to 5 deg off.
+#  - Very tight model (sigma_hit 0.03, z_hit 0.9, alphas 0.05, 180 beams): 2 cm while it held, then jumped ~0.3 m
+#    (one 0.25 m rack bay) at Rack A and never recovered. The tier-1 load boxes are in the scan but not in the
+#    map, and the posts repeat every 0.25 m, so an over-confident model "explains" the loads by sliding a bay.
+#  - These middle values: see plans/mini-sim/results.md (Test 4).
+laser_sigma_hit: 0.08              # C1 ~1-2 cm noise + 0.025 m map cells + unmapped loads (default 0.2)
+laser_likelihood_max_dist: 0.5     # walls / posts are never far in the arena (default 2.0)
+laser_z_hit: 0.8                   # robust to the unmapped pallets / loads and the walker
+laser_z_rand: 0.2
+# Odom model: diff-corrected (set in the launch file). The "diff" model with alpha4 0.1-0.2 adds ~2 cm of
+# translation noise per update while spinning in place; where the scan constrains one direction weakly the
+# particles random-walked 0.2-0.3 m during a reversing turn (test 4 TF log). diff-corrected alphas are far
+# smaller. Wheel odom of the TT drive: ~1 % straight, ~1.4 % on spins (test 2). Real robot: re-tune.
+odom_alpha1: 0.05                  # rotation noise from rotation
+odom_alpha2: 0.01                  # rotation noise from translation
+odom_alpha3: 0.01                  # translation noise from translation
+odom_alpha4: 0.005                 # translation noise from rotation

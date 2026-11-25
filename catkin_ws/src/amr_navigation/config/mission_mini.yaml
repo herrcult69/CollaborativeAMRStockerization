@@ -31,6 +31,11 @@ fork_tip: 0.268                    # drive_center -> fork tips (xstack_mini.urdf
 # Tips reach the pocket at fork_tip + pallet half depth (0.0875) - pallet_dock_offset = 0.1655 m to go;
 # check ~8 cm before that (0.20 m of the 0.45 m standoff is left to correct the line).
 entry_along: 0.25
+# Line controller lateral gain (default 2.5): too weak for mm errors, the tilt atan(2.5 * 5 mm) is 0.7 deg, so
+# 10-15 mm offsets were not corrected within the 0.20 m before the entry check (test 5/6). Kinematic sim with
+# reverse_line_command (it reproduces the live k 2.5 result: +10 mm -> 6.3 mm at the check, live 6.5): k 8 leaves
+# the tips 5.5 mm off from 15 mm, k 12 3.6 mm, k 16 0.6 mm with 0.7 mm overshoot, k 25 tips overshoot 5 mm.
+lat_gain: 16.0
 undock_speed: 0.05
 undock_tolerance: 0.02
 stage_tolerance: 0.02
@@ -51,6 +56,9 @@ rack_legs:
   span: 0.25
   leg_width: 0.03
   leg_offset: 0.10
+  # tier-1 load faces stand 22.5 mm beside the posts at the scan height: 0.03 merged post + load into one
+  # too-wide segment (test 6: 0 leg candidates); 0.015 splits them
+  min_gap: 0.015
 # Station detector (detect_station)
 station_detect:
   width: 0.30
