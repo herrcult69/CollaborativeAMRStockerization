@@ -18,8 +18,8 @@ cross_x_max: 0.75
 cross_check_dist: 0.45
 cross_assoc_gap: 0.15
 cross_max_extent: 0.40
-cross_w_max: 0.6                   # = teb_mini max_vel_theta = off
-spin_w: 0.6
+cross_w_max: 0.35                  # = teb_mini max_vel_theta = off
+spin_w: 0.35                       # = teb_mini max_vel_theta (tail sweep, brief #6)
 blocker_half_width: 0.30
 shim_lookahead: 0.30
 reinit_bulge: 0.25

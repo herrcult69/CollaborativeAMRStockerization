@@ -378,6 +378,29 @@ class GtJson(unittest.TestCase):
         none.close(None)
         self.assertEqual(none.windows, [])
 
+    def test_station_deposit_window_rules(self):
+        """Unity finding 3: during the deposit the carried pallet rides on the forks (its runners / deck brush them):
+        expected. Robot contacts with Mini_Station are not; the rack window keeps the insert rules."""
+        carried = "Mini_Pallet_A2_T1"
+        w = gt_json.InsertionWindows(carried=carried)
+        w.feed(">>> STARTING PALLET REVERSE DOCKING: Rack Insertion", {})
+        w.feed(">>> PALLET DOCK COMPLETE: Rack Insertion", {})
+        w.feed(">>> STARTING PALLET REVERSE DOCKING: Station Reverse Docking", {})
+        w.feed(">>> PALLET DOCK COMPLETE: Station Reverse Docking", {
+            "left_fork_link|Mini_Pallet_A2_T1/Runner_C": 3, "right_fork_link|Mini_Pallet_A2_T1/Runner_R": 2,
+            "fork_carriage_link|Mini_Pallet_A2_T1/LoadBox": 1, "left_fork_link|Mini_Pallet_A2_T1/TopDeck": 4})
+        self.assertEqual(w.bad(), {})                                  # all on the carried pallet: fine
+        w.feed(">>> STARTING PALLET REVERSE DOCKING: Station Reverse Docking", {})
+        w.feed(">>> PALLET DOCK COMPLETE: Station Reverse Docking", {
+            "right_fork_link|Mini_Station": 1, "base_link|Mini_Station": 1,
+            "left_fork_link|Mini_Pallet_A1_T1/Runner_L": 1})         # another pallet: still bad
+        self.assertEqual(w.bad(), {"right_fork_link|Mini_Station": 1, "base_link|Mini_Station": 1,
+                                   "left_fork_link|Mini_Pallet_A1_T1/Runner_L": 1})
+        rack = gt_json.InsertionWindows(carried=carried)              # the pick itself: runner hits stay bad
+        rack.feed(">>> STARTING PALLET REVERSE DOCKING: Rack Insertion", {})
+        rack.feed(">>> PALLET DOCK COMPLETE: Rack Insertion", {"left_fork_link|Mini_Pallet_A2_T1/Runner_C": 1})
+        self.assertEqual(rack.bad(), {"left_fork_link|Mini_Pallet_A2_T1/Runner_C": 1})
+
     def test_pushed_threshold(self):
         a = (2.55, 0.36, 0.02, 180.0)
         # Unity finding 3: the +3 cm offset trial pushed the pallet 12.5 mm

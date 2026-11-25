@@ -96,9 +96,17 @@ class InsertionWindows:
     (driving, lifting, carrying on the deck) are only reported.
     """
 
-    def __init__(self):
+    STATION_BAD = ("*|Mini_Station*",)     # forks / body on the station: at deposit height nothing may touch it
+
+    def __init__(self, carried=None):
+        """
+        :param carried: /ground_truth/pallets key of the picked pallet. In the station deposit window (label
+                        containing "station") its contacts with the robot are expected (it rides on the forks),
+                        while any robot contact with Mini_Station is bad.
+        """
         self.windows = []          # (label, before counts, after counts)
         self._open = None
+        self.carried = carried
 
     def feed(self, text, counts):
         if counts is None:
@@ -125,7 +133,20 @@ class InsertionWindows:
         return out
 
     def bad(self):
-        return bad_contacts(self.new(), "insert")
+        """Bad contacts over all windows: rack windows with the dock_trial insert rules; the station deposit window
+        with the same rules minus the carried pallet, plus any robot contact with the station."""
+        out = {}
+        for label, before, after in self.windows:
+            new = new_contacts(before, after)
+            if "station" in label.lower():
+                if self.carried:
+                    new = {p: n for p, n in new.items() if not p.split("|", 1)[1].startswith(self.carried + "/")}
+                bad = {p: n for p, n in new.items() if matches(p, BAD_INSERT + self.STATION_BAD)}
+            else:
+                bad = bad_contacts(new, "insert")
+            for p, n in bad.items():
+                out[p] = out.get(p, 0) + n
+        return out
 
 
 def format_pairs(pairs):

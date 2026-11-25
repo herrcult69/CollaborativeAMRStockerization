@@ -62,7 +62,8 @@ def main():
     state = {"legs": [], "end": None, "why": "", "t0": time.monotonic()}
     lock = threading.Lock()
     contacts = JsonTopic("/ground_truth/fork_contacts", gt_json.parse_contacts)
-    windows = gt_json.InsertionWindows()     # rack pick + station deposit reverses (docking node log lines)
+    # rack pick + station deposit reverses (docking node log lines); the carried pallet rides on the forks
+    windows = gt_json.InsertionWindows(carried=gt_json.unity_key(pk))
 
     def on_log(msg):
         if msg.name != args.node:

@@ -242,10 +242,19 @@ class RobotProfileTests(unittest.TestCase):
         chain = {f["name"]: f for f in self.yaml_cfg("scan_filter_mini.yaml")["scan_filter_chain"]}
         left, right = chain["rear_arc_left"]["params"], chain["rear_arc_right"]["params"]
         self.assertAlmostEqual(left["lower_angle"], -right["upper_angle"])
-        self.assertAlmostEqual(math.degrees(left["lower_angle"]), 109.0, places=1)
+        # front standoffs shadow +-106.6..111.6 deg (test 3): the mask starts just before them
+        self.assertLess(math.degrees(left["lower_angle"]), 106.6)
+        self.assertGreater(math.degrees(left["lower_angle"]), 105.0)
         self.assertGreaterEqual(left["upper_angle"], math.pi)
         self.assertLessEqual(right["lower_angle"], -math.pi)
-        self.assertEqual(chain["self_hits"]["params"]["lower_threshold"], 0.15)
+        rng = chain["self_hits"]["params"]
+        # brief #6: the minimum range must not hide velocity_gate's hold zone (nose + d_inner, measured from the C1)
+        gate = self.yaml_cfg("gate_mini.yaml")
+        # (the C1 minimum 0.05 m is 2.2 cm ahead of the nose: everything from 2.5 cm ahead of the nose stays visible)
+        self.assertLessEqual(rng["lower_threshold"], gate["nose_x"] - gate["laser_x"] + 0.025)
+        # masked rays (range_max + 1 = 13 m) become NaN: obstacles behind are not cleared through the blind arc
+        self.assertTrue(12.0 < rng["upper_threshold"] < 13.0)
+        self.assertTrue(math.isnan(rng["upper_replacement_value"]))
 
     def test_xstack_profile_values_unchanged(self):
         params = self.load("warehouse_navigation.launch", "xstack").params

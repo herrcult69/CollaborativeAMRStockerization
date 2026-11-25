@@ -2,28 +2,36 @@
 # Subscribes /scan (360 deg), publishes /scan_filtered; costmaps, AMCL, gmapping and velocity_gate use the
 # filtered scan under robot_profile:=mini only. Detectors (mission) keep the raw /scan.
 #
-# Clear field ~218 deg centred forward: the front brass standoffs at CAD (72, +-60) are seen at about +-109 deg
-# from the C1 (x 93), so everything with |angle| > 109 deg (1.9024 rad) is masked: rear standoffs, mast, forks.
-# AngularBoundsFilterInPlace masks one interval (lower, upper) and writes range_max + 1 there (no hit: it is
-# never marked, AMCL ignores it, costmaps clear through it like xstack's blind rear arc), so the rear arc needs two.
-# Then anything closer than 0.15 m (standoffs, cradle, Unity's -inf "too close") becomes NaN (ignored).
-# Real C1: record the blind arc on the bench and adjust 1.9024 (plan s7 test 3).
+# Clear field 212 deg centred forward: the front brass standoffs at CAD (72, +-60) are seen at +-106.6..111.6 deg
+# from the C1 (test 3, Unity scan), so everything with |angle| > 106 deg (1.8500 rad) is masked: standoffs, mast, forks.
+# Brief #6: the mask was 109 deg with a 0.15 m minimum range to catch the standoff edge. That minimum also removed
+# everything within 0.15 m of the C1 in FRONT, i.e. velocity_gate's whole hold zone (nose 0.028 m ahead of the C1,
+# + d_inner 0.10): a walker that came within ~12 cm of the nose vanished and the robot drove into it. The front field
+# has no self-hits, so the mask now covers the standoffs and the minimum range is the C1's 0.05 m.
+# AngularBoundsFilterInPlace masks one interval (lower, upper) and writes range_max + 1 there, so the rear arc needs
+# two. The range filter then turns anything closer than 0.05 m (Unity's -inf "too close", below the C1 range) AND
+# anything beyond 12.5 m (the masked range_max + 1 = 13 m rays) into NaN: ignored, neither marked nor cleared.
+# Brief #6: the masked rays used to stay at range_max + 1, so the costmaps cleared THROUGH the rear arc and forgot an
+# obstacle as soon as it was behind the robot; a forward turn then swung the forks (0.27 m behind drive_center) into
+# the stopped walker. With NaN an obstacle seen once keeps its cells until the front field sees them free again.
+# Cost: genuine no-return rays (+inf) are NaN too, so they no longer clear free space (walled arena: rays hit walls).
+# Real C1: record the blind arc on the bench and adjust 1.8500 (plan s7 test 3); keep the front free of self-hits.
 scan_filter_chain:
   - name: rear_arc_left
     type: laser_filters/LaserScanAngularBoundsFilterInPlace
     params:
-      lower_angle: 1.9024
+      lower_angle: 1.8500
       upper_angle: 3.1500
   - name: rear_arc_right
     type: laser_filters/LaserScanAngularBoundsFilterInPlace
     params:
       lower_angle: -3.1500
-      upper_angle: -1.9024
+      upper_angle: -1.8500
   - name: self_hits
     type: laser_filters/LaserScanRangeFilter
     params:
       use_message_range_limits: false
-      lower_threshold: 0.15
+      lower_threshold: 0.05
       lower_replacement_value: .nan
-      upper_threshold: .inf
-      upper_replacement_value: .inf
+      upper_threshold: 12.5            # above the 12 m range_max, below the masked 13 m
+      upper_replacement_value: .nan

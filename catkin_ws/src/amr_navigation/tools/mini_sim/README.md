@@ -137,6 +137,13 @@ COMPLETE/FAILED`; inside them the dock_trial insert rules apply (`insert_contact
 over the rest of the run (driving, lifting, carrying on the deck) are reported only (`new_contacts`,
 `other_flagged_contacts`, `max_impulse`).
 
+## Walker safety (`walker_cross_check.py`)
+Setup A + B + C, player `-obstacle 1`. Sends move_base goals across the walker line and counts every new
+`<robot link>|Mini_Obstacle` contact start from `/ground_truth/fork_contacts`; pass = 0 contacts and all goals
+SUCCEEDED. Lanes: `python3 walker_cross_check.py --rounds 4 --lanes 0.0,-0.2`; mission-like tour:
+`python3 walker_cross_check.py --rounds 5 --goals "1.75,0.0,0;0.15,-0.14,90;1.75,-0.3,0;0.3,0.3,180"`.
+Results: `results/walker_cross.csv`.
+
 ## Offline: detection under lidar noise (`detect_noise_eval.py`)
 No ROS / Unity needed (host: `uv run --with pyyaml python detect_noise_eval.py [--trials 40] [--tune]`). It ray casts
 the Mini_Dorm scene at the scan plane from the builder constants (as `make_placeholder_map.py`), adds Gaussian range

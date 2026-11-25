@@ -1,9 +1,9 @@
 # XStack Mini TEB overrides, loaded after teb_warehouse.yaml (robot_profile:=mini only).
 # Blue TT 1:48 ~155 rpm on 65 mm wheels = ~0.53 m/s no load; 0.20 leaves room for PID and 2S battery sag.
 max_vel_x: 0.20
-max_vel_x_backwards: 0.08          # must stay > penalty_epsilon
+max_vel_x_backwards: 0.025         # > penalty_epsilon; was 0.08: TEB reversed blind into the walker behind (rear arc masked, brief #6). Docking reverses with its own controller.
 penalty_epsilon: 0.02
-max_vel_theta: 0.6
+max_vel_theta: 0.35                # was 0.6: the 0.27 m fork tail swept the masked rear arc at 0.16 m/s and hit a stopped walker (brief #6)
 acc_lim_x: 0.3
 acc_lim_theta: 1.0
 
