@@ -156,9 +156,12 @@ class DockPathParams(unittest.TestCase):
         mini = load("warehouse_autonav.launch", "mini", extra)
         self.assertEqual(mini["/milestone2_mission/lift_max"].value, 0.17)
         self.assertEqual(mini["/milestone2_mission/entry_lat_tol"].value, 0.004)
-        self.assertEqual(mini["/milestone2_mission/max_angular"].value, 0.5)
+        self.assertEqual(mini["/milestone2_mission/max_angular"].value, 0.3)
+        self.assertEqual(mini["/milestone2_mission/angular_accel"].value, 0.5)
+        self.assertIs(mini["/milestone2_mission/turn_match"].value, True)
         x = load("warehouse_autonav.launch", "xstack", extra)
-        for key in list(DOCK_PATH_DEFAULTS) + ["lift_max", "lift_min", "max_angular"]:
+        for key in list(DOCK_PATH_DEFAULTS) + ["lift_max", "lift_min", "max_angular", "min_angular", "angular_accel",
+                                                    "turn_match"]:
             self.assertNotIn("/milestone2_mission/" + key, x)
 
 

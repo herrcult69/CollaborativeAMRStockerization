@@ -21,7 +21,13 @@ dock_speed: 0.05
 transit_speed: 0.15                # MoveToPoint (default 0.45 m/s); TEB max_vel_x is 0.20 for the TT motors
 fork_offset: 0.11                  # docking_node.py (standalone dock tests)
 dock_tolerance: 0.02               # docking_node.py
-max_angular: 0.5                   # MoveToPoint (default 0.65 rad/s); TEB max_vel_theta 0.6
+max_angular: 0.3                   # MoveToPoint (default 0.65 rad/s). Brief #7: 0.5 + hard stop left odom 0.5-1.8 deg off GT per 180 deg
+min_angular: 0.12                  # MoveToPoint floor (default 0.42); the taper (1.8 x error) ends near 0.13 at the 4 deg tolerance
+angular_accel: 0.5                 # MoveToPoint rad/s^2 ramp on rising |angular| (default 0 = step)
+# Brief #7: the post-detection 180 deg turn leaves wheel odom 0.4-1.3 deg off (sim, any turn rate) = 3-15 mm at the
+# pocket. Scan-match the scene before / after the turn (/scan_filtered, 20 scans averaged per beam) and re-express
+# the dock line (scan_match.TURN_MATCH_PARAMS; ~turn_match/<k> overrides). Live: 0.04-0.34 deg left.
+turn_match: true
 
 # Dock / undock path (docking.DOCK_PATH_DEFAULTS; milestone2_mission + test_dock_reverse).
 # Fork 25 mm in a 35 mm pocket = 5 mm per side, so the lateral limit must stay under 5 mm.

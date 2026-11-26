@@ -29,6 +29,8 @@ from amr_navigation.locations import FLOOR_MAX_HEIGHT, STACK_MAX_STEP, find_loca
 from amr_navigation.pallet_detect import (AGREE_PARAMS, LOAD_FACE_PARAMS, RACK_LEG_PARAMS, STATION_PARAMS,
                                          aggregate_detections, detect_load_face, detect_rack_legs, detect_station,
                                          detector_kwargs, scan_to_points)
+from amr_navigation.scan_match import (TURN_MATCH_PARAMS, apply_to_pose, average_ranges, compose, invert,
+                                       turn_correction)
 
 LIFT_MIN, LIFT_MAX = -0.02, 1.15  # lift_joint limits (xstack_amr.urdf / StackerController.maxLiftHeight); ~lift_min / ~lift_max
 INVENTORY_PARAM = "/warehouse_inventory/empty"  # names of picked packages, i.e. empty slots
@@ -93,6 +95,72 @@ def detect_pallet(tf_buffer, expected, detect, agree=None, what="PALLET"):
                   what, mx, my, myaw, expected[0], expected[1], expected[2],
                   lat * 1000.0, depth * 1000.0, myaw - expected[2], len(found))
     return mx, my, myaw
+
+
+def scan_odom_points(tf_buffer, topic, scans):
+    """Per-beam average of `scans` LaserScans on topic (robot standing still) as odom points, or None."""
+    try:
+        msgs = [rospy.wait_for_message(topic, LaserScan, timeout=2.0) for _ in range(int(scans))]
+        last = msgs[-1]
+        t = tf_buffer.lookup_transform("odom", last.header.frame_id, rospy.Time(0), rospy.Duration(0.5))
+    except (rospy.ROSException,) + TF_ERRORS as e:
+        rospy.logwarn("[Turn match] scan/TF unavailable: %s", e)
+        return None
+    return scan_to_points(average_ranges([m.ranges for m in msgs]), last.angle_min, last.angle_increment,
+                          last.range_min, last.range_max, t.transform.translation.x, t.transform.translation.y,
+                          quat_yaw(t.transform.rotation))
+
+
+def match_step(tf_buffer, nav, topic, tm, before, label):
+    """Scan after a turn step and match it to `before`: (correction or None, the new points)."""
+    rospy.sleep(0.5)
+    after = scan_odom_points(tf_buffer, topic, tm["scans"])
+    with nav.lock:
+        sample = nav.sample
+    if before is None or after is None or sample is None:
+        return None, after
+    corr, n, rms, why = turn_correction(before, after, sample[:2], **tm)
+    dump = str(rospy.get_param("~turn_match_dump", ""))
+    if dump:   # debug: the point sets as one JSON line (tools/mini_sim tuning)
+        import json
+        with open(dump, "a") as f:
+            f.write(json.dumps(dict(label=label, before=before, after=after, pivot=list(sample[:2]))) + "\n")
+    if corr is None:
+        rospy.logwarn(">>> TURN MATCH %s: not applied (%s)", label, why)
+    else:
+        rospy.loginfo(">>> TURN MATCH %s: odometry turn error %+.2f deg (%d points, rms %.1f mm)",
+                      label, -math.degrees(corr[2]), n, rms * 1000.0)
+    return corr, after
+
+
+def turn_matched(nav, tf_buffer, topic, tm, at, goal_yaw, poses, label):
+    """
+    In-place turn to goal_yaw (deg, odom) at `at` in two halves, scan-matching the scene before / between / after
+    them (a 212 deg field shares only two side wedges over 180 deg - none beside a close wall - but ~120 deg over
+    90 deg). The halves' odometry yaw errors are chained and `poses` (odom, measured before the turn) are returned
+    re-expressed in the drifted odom frame; a half that does not match is left uncorrected.
+    :return: (ok, poses)
+    """
+    pts = scan_odom_points(tf_buffer, topic, tm["scans"])
+    with nav.lock:
+        yaw0 = math.degrees(nav.sample[2]) if nav.sample is not None else None
+    total = (0.0, 0.0, 0.0)
+    if yaw0 is None:
+        return False, poses
+    d = (goal_yaw - yaw0 + 180.0) % 360.0 - 180.0
+    for k, (target, step_label) in enumerate(((yaw0 + d / 2.0, label + " (turn 1/2)"), (goal_yaw, label + " (turn)"))):
+        ok = nav.navigate_to(gx=at[0], gy=at[1], goal_yaw=target, pos_tolerance=0.08, label=step_label)
+        if not ok or rospy.is_shutdown():
+            return False, poses
+        corr, pts = match_step(tf_buffer, nav, topic, tm, pts, "%s %d/2" % (label, k + 1))
+        if corr is not None:
+            total = compose(total, corr)   # maps this step's odom onto the pre-turn odom
+    if total == (0.0, 0.0, 0.0):
+        return True, poses
+    rospy.loginfo(">>> TURN MATCH %s: dock line corrected by %+.2f deg (odometry turn error)",
+                  label, -math.degrees(total[2]))
+    to_now = invert(total)
+    return True, [apply_to_pose(to_now, *pp) for pp in poses]
 
 
 def move_base_to(client, nav, x, y, yaw_deg, timeout, label, accept_radius=0.5):
@@ -239,6 +307,11 @@ def run_mission():
     detect_st = lambda pts, x, y, yaw: detect_station(pts, x, y, yaw, **station_kw)
     # The workbench is a solid box down to the floor: its face corrects AMCL error before the reverse, as at the rack
     use_station_detection = bool(rospy.get_param("~detect_station", True))
+    # Scan-match the scene before / after the post-detection turn and correct the dock line for the odometry yaw
+    # error of the turn (scan_match.turn_correction). Off by default; config/mission_mini.yaml turns it on.
+    turn_match = bool(rospy.get_param("~turn_match", False))
+    turn_match_topic = str(rospy.get_param("~turn_match_topic", "/scan_filtered"))
+    tm = detector_kwargs(rospy.get_param, "~turn_match/", TURN_MATCH_PARAMS)
 
     client = actionlib.SimpleActionClient("move_base", MoveBaseAction)
     rospy.loginfo("Waiting for move_base action server...")
@@ -299,8 +372,12 @@ def run_mission():
             stage_o = (dock_o[0] + rack_standoff * math.cos(line_yaw),
                        dock_o[1] + rack_standoff * math.sin(line_yaw), det[2])
             # Turn in place where the robot stands; dock_reverse then line-follows onto the detected axis
-            ok = nav.navigate_to(gx=turn_at[0], gy=turn_at[1], goal_yaw=det[2], pos_tolerance=0.08,
-                                 label="Rack Staging (turn)")
+            if turn_match:
+                ok, (dock_o, stage_o) = turn_matched(nav, tf_buffer, turn_match_topic, tm, turn_at, det[2],
+                                                     [dock_o, stage_o], "Rack Staging")
+            else:
+                ok = nav.navigate_to(gx=turn_at[0], gy=turn_at[1], goal_yaw=det[2], pos_tolerance=0.08,
+                                     label="Rack Staging (turn)")
         else:
             ok = nav.navigate_to(gx=stage_o[0], gy=stage_o[1], goal_yaw=stage_o[2], pos_tolerance=dp["stage_tolerance"],
                                  label="Rack Staging")
@@ -398,8 +475,12 @@ def run_mission():
             return
         dock_o, stage_o = on_line(det)
         # Turn in place on the line; dock_reverse then follows it, with the rack's 8 mm entry check
-        ok = nav.navigate_to(gx=stage_o[0], gy=stage_o[1], goal_yaw=det[2], pos_tolerance=0.08,
-                             label="Stocker Staging (turn)")
+        if turn_match:
+            ok, (dock_o, stage_o) = turn_matched(nav, tf_buffer, turn_match_topic, tm, stage_o, det[2],
+                                                 [dock_o, stage_o], "Stocker Staging")
+        else:
+            ok = nav.navigate_to(gx=stage_o[0], gy=stage_o[1], goal_yaw=det[2], pos_tolerance=0.08,
+                                 label="Stocker Staging (turn)")
     else:
         ok = nav.navigate_to(gx=stage_o[0], gy=stage_o[1], goal_yaw=stage_o[2], pos_tolerance=dp["stage_tolerance"],
                              label="Stocker Staging")

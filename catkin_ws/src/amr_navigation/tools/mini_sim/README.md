@@ -64,6 +64,25 @@ python3 odom_cal_check.py --track 0.2012 --radius 0.0325 --tag cal \
 Appends `results/odom_cal.csv`. Pass `--track/--radius` = what the player integrates with (prefab: 0.2012 / 0.0325;
 player overrides `-odomTrack <m> -odomRadius <m>`, 0 = prefab).
 
+Mission turn accuracy (`turn_check.py`, ROS brief #7; same setup): runs the mission's own in-place turn
+(`MoveToPointController.navigate_to` where the robot stands, as `Rack Staging (turn)`) and compares the odom yaw
+change with ground truth (`err`, deg; the dock line is held in odom, so this is the line error the turn adds).
+`--mini` takes `max_angular` / `min_angular` / `angular_accel` from `mission_mini.yaml`, or set them explicitly.
+`--amcl` (with `warehouse_localization` running) also reports AMCL's map->odom yaw change and the residual if the
+mission re-took map->odom after the turn. `--icp` runs the mission's scan-match correction
+(`scan_match.turn_correction`, 20 scans of `/scan_filtered` averaged per beam before and after each turn) and
+reports `icp_d` / `icp_resid` (the dock-line error left); `--dump <file>` keeps the point sets (JSON lines) for
+offline tuning. The mission (`~turn_match`, mini only) turns 180 deg in two matched 90 deg halves, so test with
+90 deg legs:
+```bash
+python3 turn_check.py --mini --tag ramp 180 -179 180 -179
+python3 turn_check.py --max-angular 0.5 --min-angular 0.42 --angular-accel 0 --tag old 180 -179
+python3 turn_check.py --mini --icp --dump /tmp/icp.jsonl --tag icp90 90 90 -90 -90
+```
+Appends `results/turn_check.csv` (columns differ with `--amcl` / `--icp`: an older file is renamed `.old<N>`).
+`pose_log.py --out <csv>` logs `/ground_truth/odom` next to `/odom` (10 Hz) during a mission, to split a docking
+miss into turn and detection error.
+
 ## Test 3: self-hits and blind arc (`scan_selfhit_check.py`)
 Setup A. Robot still, nothing real within 0.25 m of the lidar:
 ```bash

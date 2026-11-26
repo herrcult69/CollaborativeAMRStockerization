@@ -59,6 +59,9 @@ class MoveToPointController:
         self.min_linear = float(rospy.get_param("~min_linear", 0.06))
         self.max_angular = float(rospy.get_param("~max_angular", default_max_angular))
         self.min_angular = float(rospy.get_param("~min_angular", 0.42))  # Overcomes Unity tire scrub stiction
+        # Angular acceleration limit (rad/s^2) on rising |angular|; 0 = off (step command, the default).
+        # Slowing down is left to the proportional taper (gain * error, floored at min_angular).
+        self.angular_accel = float(rospy.get_param("~angular_accel", 0.0))
         self.wheel_offset_x = float(rospy.get_param("~wheel_offset_x", 0.0))
         self.receipt_timeout = float(rospy.get_param("~receipt_timeout", 1.5))
         self.clock_skew_tolerance = float(rospy.get_param("~clock_skew_tolerance", 1.0))
@@ -112,6 +115,18 @@ class MoveToPointController:
     def stop(self):
         cmd = Twist()
         self.pub.publish(cmd)
+
+    def ramp_angular(self, angular, prev, dt):
+        """Limit the rise of |angular| to angular_accel * dt from prev; drops pass, a reversal starts from 0."""
+        accel = getattr(self, "angular_accel", 0.0)
+        if accel <= 0.0 or dt <= 0.0:
+            return angular
+        if prev * angular < 0.0:
+            prev = 0.0
+        limit = abs(prev) + accel * dt
+        if abs(angular) > limit:
+            return math.copysign(limit, angular)
+        return angular
 
     def compute_step(self, x, y, yaw):
         dx = self.gx - x
@@ -181,6 +196,8 @@ class MoveToPointController:
 
         last_yaw = None
         stall_counter = 0
+        prev_angular = 0.0
+        prev_t = None
 
         while not rospy.is_shutdown():
             with self.lock:
@@ -221,6 +238,12 @@ class MoveToPointController:
                 stall_counter = 0
 
             last_yaw = yaw
+
+            if self.angular_accel > 0.0:
+                t_now = rospy.get_time()
+                dt = (t_now - prev_t) if prev_t is not None else 0.05
+                angular = self.ramp_angular(angular, prev_angular, min(dt, 0.2))
+                prev_angular, prev_t = angular, t_now
 
             cmd = Twist()
             cmd.linear.x = linear

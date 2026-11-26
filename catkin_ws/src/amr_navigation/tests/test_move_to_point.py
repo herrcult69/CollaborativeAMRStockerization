@@ -98,5 +98,57 @@ class MoveToPointControllerTests(unittest.TestCase):
         self.assertLessEqual(final_yaw_err, self.ctrl.yaw_tolerance)
 
 
+class AngularRampTests(unittest.TestCase):
+    """Brief #7: ~angular_accel ramp (default 0 = today's step command) and the mini turn params."""
+
+    def build(self, params):
+        from unittest import mock
+        from amr_navigation import move_to_point as mtp
+        get = lambda name, default=None: params.get(name.lstrip("~"), default)
+        with mock.patch.object(mtp.rospy, "get_param", side_effect=get),                 mock.patch.object(mtp.rospy, "has_param", return_value=False),                 mock.patch.object(mtp.rospy, "Publisher"), mock.patch.object(mtp.rospy, "Subscriber"),                 mock.patch.object(mtp.rospy, "on_shutdown"):
+            return MoveToPointController(max_linear=0.45, max_angular=0.65)
+
+    def test_defaults_unchanged(self):
+        c = self.build({})
+        self.assertEqual((c.max_angular, c.min_angular, c.angular_accel), (0.65, 0.42, 0.0))
+        # accel 0: the command passes unchanged (step), as before brief #7
+        self.assertEqual(c.ramp_angular(0.65, 0.0, 0.05), 0.65)
+        self.assertEqual(c.ramp_angular(-0.42, 0.3, 0.05), -0.42)
+
+    def test_ramp_limits_rise_only(self):
+        c = self.build({"angular_accel": 0.5})
+        self.assertAlmostEqual(c.ramp_angular(0.3, 0.0, 0.05), 0.025)
+        self.assertAlmostEqual(c.ramp_angular(-0.3, -0.1, 0.05), -0.125)
+        self.assertAlmostEqual(c.ramp_angular(0.12, 0.3, 0.05), 0.12)      # slowing down: not limited
+        self.assertAlmostEqual(c.ramp_angular(-0.3, 0.2, 0.05), -0.025)    # reversal starts from rest
+
+    def test_mini_turn_params(self):
+        import yaml
+        cfg_dir = os.path.join(os.path.dirname(__file__), "..", "config")
+        with open(os.path.join(cfg_dir, "mission_mini.yaml")) as f:
+            mini = yaml.safe_load(f)
+        c = self.build(mini)
+        self.assertLessEqual(c.max_angular, 0.35)       # Unity #6: <= 0.35 rad/s keeps a 180 deg turn < 0.4 deg
+        self.assertLess(c.min_angular, c.max_angular)   # else the floor overrides the limit
+        self.assertGreater(c.angular_accel, 0.0)
+        # simulate a 180 deg in-place turn at 20 Hz: ramped start, tapered finish, arrives
+        c.gx, c.gy, c.goal_yaw = 0.0, 0.0, math.pi
+        c.pos_tolerance, c.yaw_tolerance = 0.08, math.radians(4.0)
+        c.state = MoveToPointController.STATE_ALIGN_TO_GOAL
+        yaw, prev, dt, peak = 0.0, 0.0, 0.05, 0.0
+        for i in range(2000):
+            _, w, _, _, _ = c.compute_step(0.0, 0.0, yaw)
+            if c.state == MoveToPointController.STATE_ARRIVED:
+                break
+            w = c.ramp_angular(w, prev, dt)
+            self.assertLessEqual(abs(w) - abs(prev), c.angular_accel * dt + 1e-9)
+            peak = max(peak, abs(w))
+            prev = w
+            yaw = normalize_angle(yaw + w * dt)
+        self.assertEqual(c.state, MoveToPointController.STATE_ARRIVED)
+        self.assertAlmostEqual(peak, c.max_angular, places=6)
+        self.assertLess(abs(prev), 0.2)                 # stops from the taper, not from max_angular
+
+
 if __name__ == "__main__":
     unittest.main()
