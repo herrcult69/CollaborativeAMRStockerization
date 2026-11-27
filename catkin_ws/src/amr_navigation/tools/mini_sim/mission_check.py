@@ -50,7 +50,7 @@ def main():
     args = ap.parse_args(rospy.myargv()[1:])
     rospy.init_node("mini_mission_check", anonymous=True)
 
-    loc = load_yaml("locations_mini_dorm.yaml")
+    loc = load_yaml("locations_mini_arena.yaml")
     mission = load_yaml("mission_mini.yaml")
     st = loc["stations"][args.station]
     pk = loc["packages"][args.package]

@@ -28,7 +28,7 @@
   <param name="/use_sim_time" value="$(arg use_sim_time)" />
 
   <arg name="robot_profile" default="xstack" doc="xstack, legacy or mini" />
-  <arg name="map_file" default="$(eval find('amr_navigation') + '/maps/' + {'xstack': 'new_map_noobs_03', 'legacy': 'warehouse_training_01', 'mini': 'mini_dorm_01'}[arg('robot_profile')] + '.yaml')" />
+  <arg name="map_file" default="$(eval find('amr_navigation') + '/maps/' + {'xstack': 'new_map_noobs_03', 'legacy': 'warehouse_training_01', 'mini': 'mini_arena_ref_pallets'}[arg('robot_profile')] + '.yaml')" />
 
   <!-- Initial pose in milestone_3_02 map (axle ground projection at origin) -->
   <arg name="initial_pose_x" default="0.0" />
@@ -38,14 +38,14 @@
   <!-- Convenience flags -->
   <arg name="perf" default="smooth" doc="smooth or laptop: navigation rate profile, see docs/TUNING.md" />
   <arg name="launch_rviz" default="false" />
-  <arg name="rviz_config" default="$(find amr_navigation)/rviz/navigation.rviz" />
+  <arg name="rviz_config" default="$(eval find('amr_navigation') + '/rviz/' + ('mini_debug' if arg('robot_profile') == 'mini' else 'navigation') + '.rviz')" />
   <arg name="launch_mission" default="false" />
 
   <!-- Mission parameters (used if launch_mission:=true) -->
   <arg name="skip_pickup" default="false" />
   <arg name="pick_level" default="bottom" />
   <!-- Named locations: object centres in map, exported from Unity (Tools > Export ROS Locations) -->
-  <arg name="locations_file" default="$(eval find('amr_navigation') + '/config/' + ('locations_mini_dorm' if arg('robot_profile') == 'mini' else 'locations_milestone_3') + '.yaml')" />
+  <arg name="locations_file" default="$(eval find('amr_navigation') + '/config/' + ('locations_mini_arena' if arg('robot_profile') == 'mini' else 'locations_milestone_3') + '.yaml')" />
   <arg name="package" default="package_5" />
   <arg name="station" default="$(eval 'station_1' if arg('robot_profile') == 'mini' else 'station_2')" />
   <arg name="rack_standoff" default="$(eval 0.45 if arg('robot_profile') == 'mini' else 1.2)" />

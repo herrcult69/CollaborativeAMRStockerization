@@ -7,19 +7,24 @@ half_width: 0.115
 side_margin: 0.05
 inner_half_w: 0.14
 d_inner: 0.10
-outer_half_w: 0.25
-d_outer: 0.50
+outer_half_w: 0.18                 # R6: was 0.25; chassis half 0.115 + 0.065 (0.165 = half_w slows to 0.91, was 0.64)
+d_outer: 0.35                      # R6: was 0.50; ramp 0.20 -> 0.05 m/s over 0.25 m needs <= 0.12 m/s2 (acc_lim_x 0.3)
 d_hold_static: 0.10
 min_crawl_speed: 0.04
-flank_w: 0.18
+flank_w: 0.14                      # R6: was 0.18 (flank_enable is off; see report: update_scan hardcodes 0.23)
 seg_gap: 0.08
-cross_zone_w: 0.75
+cross_zone_w: 0.50                 # R6: was 0.75; cross_check_dist 0.45 bounds the yield anyway
 cross_x_max: 0.75
 cross_check_dist: 0.45
 cross_assoc_gap: 0.15
 cross_max_extent: 0.40
+cross_reshape: 0.05                # R4: load box (bottom 7.5 mm under the scan plane) <-> rack post track swap = false crossing
 cross_w_max: 0.35                  # = teb_mini max_vel_theta = off
 spin_w: 0.35                       # = teb_mini max_vel_theta (tail sweep, brief #6)
-blocker_half_width: 0.30
+blocker_half_width: 0.30           # R6: kept (aisle-sized, not robot-sized): 0.20 leaves 0.30 m > robot width at each end of a 1 m aisle
 shim_lookahead: 0.30
 reinit_bulge: 0.25
+reinit_bulge_ratio: 1.10           # R7b: 1 m aisle corner cut bulges ~0.33 m but is SHORTER than the plan; a loop is longer
+reinit_min_len: 0.40               # R7b: was hardcoded 0.80 (xstack band), scaled 0.44 / 0.91 m robot length
+reinit_min_glen: 0.15              # R7b: was hardcoded 0.30, same scale
+band_global_len: 3.0                # B2: 120 NavFn poses were only 1.49 m (0.0125 m spacing) < the 2.0 m TEB band -> constant 0.50 m "bulge"

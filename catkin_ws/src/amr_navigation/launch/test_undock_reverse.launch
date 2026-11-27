@@ -35,7 +35,7 @@
   <param name="/use_sim_time" value="true" />
 
   <!-- Named locations: object centres in map, exported from Unity (Tools > Export ROS Locations) -->
-  <arg name="locations_file" default="$(eval find('amr_navigation') + '/config/' + ('locations_mini_dorm' if arg('robot_profile') == 'mini' else 'locations_milestone_3') + '.yaml')" />
+  <arg name="locations_file" default="$(eval find('amr_navigation') + '/config/' + ('locations_mini_arena' if arg('robot_profile') == 'mini' else 'locations_milestone_3') + '.yaml')" />
   <arg name="station" default="$(eval 'station_1' if arg('robot_profile') == 'mini' else 'station_2')" />
   <!-- drive_center stops this far in front of the station centre when docked -->
   <arg name="station_dock_offset" default="0.54" />

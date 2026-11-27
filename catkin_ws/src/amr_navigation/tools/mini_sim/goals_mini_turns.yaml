@@ -1,0 +1,13 @@
+# Turn cases for turn_metrics.py (task mini-arena6 B2), run after goals_mini_arena.yaml (which ends at the spawn).
+# [x, y, yaw_deg, label], map frame = spawn. Each case is a setup pose then the measured goal.
+#  - turn90_box1: from the passage above Box 1 (heading +x) down round its east side: a 90 deg corner round a box.
+#  - s_curve:     from the same passage east, then down under Box 2 (its gap to the left wall is closed): right then left.
+#  - turn180:     goal 0.8 m straight behind the robot in the open band (the T2 "looping" case).
+# Turning clearance >= 0.36 m to every solid and to the walker lane (tests/test_mini_harness.py).
+goals:
+  - [1.20,  1.05,   0, setup_90]
+  - [2.10,  0.00, 270, turn90_box1]
+  - [1.20,  1.05,   0, setup_s]
+  - [4.20,  0.60,   0, s_curve]
+  - [1.20, -0.40,   0, setup_180]
+  - [0.40, -0.40, 180, turn180]

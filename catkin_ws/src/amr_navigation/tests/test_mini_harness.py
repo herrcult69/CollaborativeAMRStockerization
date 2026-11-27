@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Mini follow-ups (brief #2): dock-path params, use_sim_time arg, mini gmapping, dock test launches,
-spawn-frame placeholder map, sim harness helpers. Loads configuration only; starts no nodes."""
+arena reference maps + sweep goals, sim harness helpers. Loads configuration only; starts no nodes."""
 import inspect
 import math
 import os
@@ -22,6 +22,7 @@ from amr_navigation.docking import (DOCK_PATH_DEFAULTS, PalletDockingController,
                                     reverse_line_command)
 import make_placeholder_map  # noqa: E402
 import dock_trial  # noqa: E402
+import turn_metrics  # noqa: E402
 import gt_json  # noqa: E402
 
 
@@ -191,8 +192,8 @@ class LaunchArgs(unittest.TestCase):
     def test_gmapping_mini_overrides(self):
         mini, x = load("warehouse_mapping.launch", "mini"), load("warehouse_mapping.launch", "xstack")
         for key, m, xv in [("maxRange", 12.0, 10.01), ("maxUrange", 8.0, 9.8), ("delta", 0.025, 0.05),
-                           ("linearUpdate", 0.05, 0.2), ("angularUpdate", 0.05, 0.1), ("xmin", -5.0, -20.0),
-                           ("ymax", 5.0, 20.0)]:
+                           ("linearUpdate", 0.05, 0.2), ("angularUpdate", 0.05, 0.1), ("xmin", -1.5, -20.0), ("xmax", 6.5, 20.0),
+                           ("ymin", -2.5, -20.0), ("ymax", 2.5, 20.0)]:
             self.assertEqual(mini["/slam_gmapping/" + key].value, m, key)
             self.assertEqual(x["/slam_gmapping/" + key].value, xv, key)
 
@@ -205,28 +206,37 @@ class LaunchArgs(unittest.TestCase):
                 self.assertEqual(x["/%s/dock_speed" % node].value, 0.12)
                 self.assertNotIn("/%s/entry_lat_tol" % node, x)
         mini = load("test_dock_reverse.launch", "mini", ("skip_staging:=true", "stop_after_insert:=true"))
-        self.assertIn("/test_dock_reverse/packages/package_3/x", mini)        # locations_mini_dorm.yaml
+        self.assertIn("/test_dock_reverse/packages/package_3/x", mini)        # locations_mini_arena.yaml
         self.assertIs(mini["/test_dock_reverse/skip_staging"].value, True)
         self.assertNotIn("/test_dock_reverse/skip_staging", load("test_dock_reverse.launch", "xstack"))
         self.assertEqual(load("test_undock_reverse.launch", "mini")["/test_undock_reverse/station"].value, "station_1")
 
 
-class PlaceholderMap(unittest.TestCase):
+def read_map(name):
+    meta = yaml.safe_load((NAV / "maps" / (name + ".yaml")).read_text())
+    lines = (NAV / "maps" / meta["image"]).read_bytes().split(b"\n", 4)
+    w, h = map(int, lines[2].split())
+    return meta, w, h, lines[4]
+
+
+class ArenaReferenceMaps(unittest.TestCase):
+    """mini-arena6 R2a: maps/mini_arena_ref{,_pallets} drawn from config/arena_mini_geometry.yaml."""
+
     @classmethod
     def setUpClass(cls):
-        meta = yaml.safe_load((NAV / "maps/mini_dorm_01.yaml").read_text())
-        data = (NAV / "maps" / meta["image"]).read_bytes()
-        lines = data.split(b"\n", 4)
-        cls.w, cls.h = map(int, lines[2].split())
-        cls.px = lines[4]
-        cls.res, cls.origin = meta["resolution"], meta["origin"]
+        cls.geo = cfg("arena_mini_geometry.yaml")
+        cls.maps = {}
+        for name in make_placeholder_map.MAPS:
+            meta, w, h, px = read_map(name)
+            cls.maps[name] = (meta["resolution"], meta["origin"], w, h, px)
 
-    def cell(self, x, y):
-        c = int((x - self.origin[0]) / self.res)
-        r = self.h - 1 - int((y - self.origin[1]) / self.res)
-        return self.px[r * self.w + c]
+    def cell(self, name, x, y):
+        res, origin, w, h, px = self.maps[name]
+        c = int((x - origin[0]) / res)
+        r = h - 1 - int((y - origin[1]) / res)
+        return px[r * w + c]
 
-    def test_generator_reproduces_the_saved_map(self):
+    def test_generator_reproduces_the_saved_maps(self):
         with tempfile.TemporaryDirectory() as d:
             argv = sys.argv
             try:
@@ -234,41 +244,135 @@ class PlaceholderMap(unittest.TestCase):
                 make_placeholder_map.main()
             finally:
                 sys.argv = argv
-            for name in ("mini_dorm_01.pgm", "mini_dorm_01.yaml"):
-                self.assertEqual((Path(d) / name).read_bytes(), (NAV / "maps" / name).read_bytes(), name)
+            for name in make_placeholder_map.MAPS:
+                for ext in (".pgm", ".yaml"):
+                    self.assertEqual((Path(d) / (name + ext)).read_bytes(), (NAV / "maps" / (name + ext)).read_bytes(),
+                                     name + ext)
 
-    def test_spawn_frame_matches_the_exported_locations(self):
-        self.assertEqual(self.res, 0.025)
-        self.assertEqual(self.origin[2], 0.0)                  # map_server ignores yaw: axes drawn directly
-        self.assertEqual(self.cell(0.0, 0.0), 254)              # spawn is free
-        loc = yaml.safe_load((NAV / "config/locations_mini_dorm.yaml").read_text())
+    def test_frame_and_resolution(self):
+        for name, (res, origin, w, h, px) in self.maps.items():
+            self.assertEqual(res, 0.025, name)
+            self.assertEqual(origin[2], 0.0, name)            # map_server ignores yaw: axes drawn directly
+            self.assertEqual(len(px), w * h, name)
+            self.assertEqual(self.cell(name, 0.0, 0.0), 254)  # spawn is free
+
+    def test_every_in_scan_solid_is_drawn_and_nothing_else(self):
+        a = self.geo["arena"]
+        for name, pallets in make_placeholder_map.MAPS.items():
+            groups = ("walls", "racks", "station", "boxes") + (("pallets",) if pallets else ())
+            for g in groups:
+                for s in self.geo[g]:
+                    x0, x1, y0, y1 = s["box"][:4]
+                    if not s["in_scan"] or x1 - x0 < 0.02 or y1 - y0 < 0.02:
+                        continue                               # walls: checked at the faces below
+                    self.assertEqual(self.cell(name, (x0 + x1) / 2, (y0 + y1) / 2), 0, (name, s["obj"], s["part"]))
+            # off-scan parts (tier-2 loads, shelves, runners) and, in mini_arena_ref, the pallets are not drawn
+            # (a tier-2 load right above a drawn tier-1 load shares its cells: skip those)
+            drawn = make_placeholder_map.solids(self.geo, pallets)
+            for s in self.geo["pallets"]:
+                if s["part"] == "LoadBox" and (not s["in_scan"] or not pallets):
+                    x0, x1, y0, y1 = s["box"][:4]
+                    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+                    if any(b[0] <= cx <= b[1] and b[2] <= cy <= b[3] for b in drawn):
+                        continue
+                    self.assertEqual(self.cell(name, cx, cy), 254, (name, s["obj"]))
+            # inner wall faces are exact: the last cell inside is free, the first cell outside occupied
+            e = 0.0125
+            for x, y, free in ((a["x_min"] + e, 0.0, True), (a["x_min"] - e, 0.0, False),
+                               (a["x_max"] - e, 1.0, True), (a["x_max"] + e, 1.0, False),
+                               (1.0, a["y_min"] + e, True), (1.0, a["y_min"] - e, False),
+                               (1.0, a["y_max"] - e, True), (1.0, a["y_max"] + e, False)):
+                self.assertEqual(self.cell(name, x, y), 254 if free else 0, (name, x, y))
+
+    def test_locations_on_the_maps(self):
+        loc = cfg("locations_mini_arena.yaml")
         st = loc["stations"]["station_1"]
-        self.assertEqual(self.cell(st["x"], st["y"]), 0)        # station drawn
         offset = cfg("mission_mini.yaml")["pallet_dock_offset"]
         tier1 = [(q["x"], q["y"]) for q in loc["packages"].values() if q["height"] < 0.09]
-        for name, p in loc["packages"].items():
-            # tier-1 load boxes are drawn (in the scan plane; unmapped they pulled AMCL a bay in test 4), so a bay's
-            # centre is occupied iff it holds a tier-1 pallet; tier-2 loads are above the scan plane
-            has_t1 = any(math.hypot(p["x"] - a, p["y"] - b) < 0.01 for a, b in tier1)
-            self.assertEqual(self.cell(p["x"], p["y"]), 0 if has_t1 else 254, name)
-            # the robot can stand at the dock stop (pallet centre + offset along yaw)
-            yaw = math.radians(p["yaw"])
-            self.assertEqual(self.cell(p["x"] + offset * math.cos(yaw), p["y"] + offset * math.sin(yaw)), 254, name)
-            # rack posts 0.125 m to each side of a pallet, 0.085 m towards the aisle
-            for s in (-1, 1):
-                px = p["x"] + 0.085 * math.cos(yaw) - s * 0.125 * math.sin(yaw)
-                py = p["y"] + 0.085 * math.sin(yaw) + s * 0.125 * math.cos(yaw)
-                self.assertEqual(self.cell(px, py), 0, "%s post %d" % (name, s))
+        for name, pallets in make_placeholder_map.MAPS.items():
+            self.assertEqual(self.cell(name, st["x"], st["y"]), 0)          # station drawn
+            for pkg, p in loc["packages"].items():
+                has_t1 = any(math.hypot(p["x"] - a, p["y"] - b) < 0.01 for a, b in tier1)
+                self.assertEqual(self.cell(name, p["x"], p["y"]), 0 if (pallets and has_t1) else 254, (name, pkg))
+                yaw = math.radians(p["yaw"])                                 # the robot can stand at the dock stop
+                self.assertEqual(self.cell(name, p["x"] + offset * math.cos(yaw), p["y"] + offset * math.sin(yaw)),
+                                 254, (name, pkg))
+                for s in (-1, 1):                                            # front posts 0.125 m to each side
+                    px = p["x"] + 0.085 * math.cos(yaw) - s * 0.125 * math.sin(yaw)
+                    py = p["y"] + 0.085 * math.sin(yaw) + s * 0.125 * math.cos(yaw)
+                    self.assertEqual(self.cell(name, px, py), 0, "%s %s post %d" % (name, pkg, s))
 
-    def test_sweep_goals_are_free(self):
-        goals = yaml.safe_load((NAV / "tools/mini_sim/goals_mini_dorm.yaml").read_text())["goals"]
-        occupied = [(self.origin[0] + (c + 0.5) * self.res, self.origin[1] + (self.h - 1 - r + 0.5) * self.res)
-                    for r in range(self.h) for c in range(self.w) if self.px[r * self.w + c] == 0]
-        for x, y, _ in goals:
-            # turning clearance: footprint turn radius 0.293 m (tail 0.27, half width 0.115) + margin. A goal at
-            # 0.22 m wedged the tail on the static box while turning (test 4).
-            clearance = min(math.hypot(a - x, b - y) for a, b in occupied)
-            self.assertGreaterEqual(clearance, 0.36, (x, y))
+    def test_sweep_goals_have_turning_clearance(self):
+        """>= 10 goals in the open band x 0..4.4, y -1..1, each >= 0.36 m (footprint turn radius 0.293 + margin) from
+        every solid of any height and from the walker lane (test 4: a goal at 0.22 m wedged the tail on a box)."""
+        goals = yaml.safe_load((NAV / "tools/mini_sim/goals_mini_arena.yaml").read_text())["goals"]
+        self.assertGreaterEqual(len(goals), 10)
+        a, wk = self.geo["arena"], self.geo["walker"]
+        solids = [s["box"][:4] for g in ("walls", "racks", "station", "boxes", "pallets") for s in self.geo[g]]
+        lane = (wk["x"] - wk["diameter"] / 2, wk["x"] + wk["diameter"] / 2, wk["y_end"], wk["y_start"])
+
+        def dist(x, y, b):
+            return math.hypot(max(b[0] - x, 0.0, x - b[1]), max(b[2] - y, 0.0, y - b[3]))
+
+        route = yaml.safe_load((NAV / "tools/mini_sim/route_mini_arena_racks.yaml").read_text())["goals"]
+        turns = yaml.safe_load((NAV / "tools/mini_sim/goals_mini_turns.yaml").read_text())["goals"]
+        self.assertEqual({g[3] for g in turns} >= {"turn90_box1", "s_curve", "turn180"}, True)
+        for g in goals + route + turns:    # the R3 route / B2 turn cases may leave the band but keep clearance
+            x, y = g[0], g[1]
+            if g in goals:
+                self.assertTrue(0.0 <= x <= 4.4 and -1.0 <= y <= 1.0, (x, y))
+            walls = min(x - a["x_min"], a["x_max"] - x, y - a["y_min"], a["y_max"] - y)
+            self.assertGreaterEqual(min([walls] + [dist(x, y, b) for b in solids]), 0.36, (x, y))
+            self.assertGreaterEqual(dist(x, y, lane), 0.36, (x, y, "walker lane"))
+
+
+class TurnMetricsMath(unittest.TestCase):
+    """tools/mini_sim/turn_metrics.py pure math (B2)."""
+
+    def test_path_ratio_and_lateral_deviation(self):
+        plan = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)]
+        gt = [(0.0, 0.0), (1.0, 0.1), (2.0, 0.0)]
+        ratio, lat, turn = turn_metrics.shape_metrics(gt, plan, (0.0, 0.0), (2.0, 0.0))
+        self.assertAlmostEqual(ratio, 2 * math.hypot(1.0, 0.1) / 2.0)
+        self.assertAlmostEqual(lat, 0.1)
+        self.assertTrue(math.isnan(turn))                       # straight plan: no turn segments
+
+    def test_turn_deviation_only_counts_points_at_the_corner(self):
+        plan = [(i * 0.05, 0.0) for i in range(21)] + [(1.0, i * 0.05) for i in range(1, 21)]   # 90 deg left at (1, 0)
+        mask = turn_metrics.turn_mask(plan)
+        corner = [i for i, m in enumerate(mask) if m]
+        self.assertTrue(corner)
+        self.assertTrue(all(abs(plan[i][0] - 1.0) < 0.35 and plan[i][1] < 0.35 for i in corner))
+        self.assertFalse(mask[0] or mask[-1])
+        # wide turn: cuts the corner by 0.2 m (diagonal) and drifts 0.05 m on the straight start
+        gt = [(0.0, 0.0), (0.4, 0.05), (0.8, 0.2), (1.0, 0.5), (1.0, 1.0)]
+        _, lat, turn = turn_metrics.shape_metrics(gt, plan, (0.0, 0.0), (1.0, 1.0))
+        self.assertAlmostEqual(turn, 0.2, places=6)              # (0.8, 0.2): 0.2 from both legs
+        self.assertAlmostEqual(lat, 0.2, places=6)
+        self.assertTrue(math.isnan(turn_metrics.shape_metrics(gt, plan, (0, 0), (0.01, 0))[0]))   # no straight line
+
+    def test_sign_flips(self):
+        self.assertEqual(turn_metrics.sign_flips([0.1, 0.0, 0.1, -0.1, -0.2, 0.005, 0.1], 0.01), 2)
+        self.assertEqual(turn_metrics.sign_flips([0.2, 0.0, 0.0, 0.2], 0.01), 0)    # a pause is not a flip
+        self.assertEqual(turn_metrics.sign_flips([], 0.01), 0)
+
+    def test_scan_clearance(self):
+        nose, fp = turn_metrics.scan_clearance([(0.275, 0.0), (0.0, 0.215), (0.5, 0.5)])
+        self.assertAlmostEqual(nose, 0.10)                        # 0.10 ahead of the 0.175 nose
+        self.assertAlmostEqual(fp, 0.10)                          # side point 0.10 off the 0.115 half width
+        nose, _ = turn_metrics.scan_clearance([(0.3, 0.2)])      # beside the nose line: not "ahead"
+        self.assertEqual(nose, float("inf"))
+
+    def test_classify_log(self):
+        c = turn_metrics.classify_log
+        self.assertEqual(c("[gate] teb reinit (bulge 0.31m)"), "reinit_bulge")
+        self.assertEqual(c("[gate] teb reinit (override end)"), "reinit_override")
+        self.assertEqual(c("[gate] teb reinit (detour x1.9)"), "reinit_detour")
+        self.assertEqual(c("[gate] teb reinit (cusp)"), "reinit_cusp")
+        self.assertIsNone(c("[gate] teb reinit end"))
+        self.assertEqual(c("TebLocalPlannerROS: trajectory is not feasible. Resetting planner..."), "not_feasible")
+        self.assertEqual(c("Control loop missed its desired rate of 10.0000Hz... the loop actually took 0.1 s"),
+                         "loop_miss")
 
 
 class NoiseRobustDetection(unittest.TestCase):
@@ -278,7 +382,7 @@ class NoiseRobustDetection(unittest.TestCase):
     def test_sigma_1cm(self):
         import detect_noise_eval as ev
         mission = cfg("mission_mini.yaml")
-        loc = cfg("locations_mini_dorm.yaml")
+        loc = cfg("locations_mini_arena.yaml")
         subset = {"stations": loc["stations"],
                   "packages": {k: loc["packages"][k] for k in ("package_3", "package_1")}}   # tier 1, tier 2
         agree = mission["detect_agree"]
@@ -309,22 +413,22 @@ class DockTrialStartPose(unittest.TestCase):
 
 
 class GtJson(unittest.TestCase):
-    """Unity Mini_Dorm ground-truth JSON (examples from .agents/report-sonnet-unity-3.md)."""
-    PALLETS = ('{"Mini_Pallet_A1_T1": [2.55, 0.11, 0.02, 180.0], "Mini_Pallet_A2_T1": [2.55, 0.36, 0.02, 180.0], '
-               '"Mini_Pallet_B1_T1": [1.5402, -0.8001, 0.02, 89.99]}')
+    """Unity Mini_Arena ground-truth JSON (format from .agents/report-sonnet-unity-3.md, arena pallet poses)."""
+    PALLETS = ('{"Mini_Pallet_A1_T1": [5.40, -0.25, 0.02, 180.0], "Mini_Pallet_A2_T1": [5.40, 0.00, 0.02, 180.0], '
+               '"Mini_Pallet_B1_T1": [3.9752, -1.4001, 0.02, 89.99]}')
     CONTACTS0 = '{"stamp": 3.0, "max_impulse": 0.0, "active": []}'
     CONTACTS1 = ('{"stamp": 22.7, "max_impulse": 0.0817, "active": [], '
                  '"left_fork_link|Mini_Pallet_A2_T1/Runner_C": 7, "right_fork_link|Mini_Pallet_A2_T1/Runner_R": 7}')
 
     def test_unity_key_matches_every_location(self):
-        loc = cfg("locations_mini_dorm.yaml")["packages"]
+        loc = cfg("locations_mini_arena.yaml")["packages"]
         self.assertEqual(gt_json.unity_key(loc["package_3"]), "Mini_Pallet_A1_T1")
         for name, entry in loc.items():
             self.assertTrue(gt_json.unity_key(entry).startswith("Mini_Pallet_"), name)
 
     def test_parse(self):
         p = gt_json.parse_pallets(self.PALLETS)
-        self.assertEqual(p["Mini_Pallet_A2_T1"], (2.55, 0.36, 0.02, 180.0))
+        self.assertEqual(p["Mini_Pallet_A2_T1"], (5.40, 0.00, 0.02, 180.0))
         c = gt_json.parse_contacts(self.CONTACTS1)
         self.assertEqual(c["counts"], {"left_fork_link|Mini_Pallet_A2_T1/Runner_C": 7,
                                        "right_fork_link|Mini_Pallet_A2_T1/Runner_R": 7})
@@ -364,7 +468,7 @@ class GtJson(unittest.TestCase):
         w.feed(">>> [LEG 1] move_base -> Rack Pre-Stage", {walker: 1})
         w.feed(">>> STARTING PALLET REVERSE DOCKING: Rack Insertion", {walker: 2})
         w.feed("[Rack Insertion] Remaining: 0.2m", {walker: 2})
-        w.feed(">>> PALLET DOCK COMPLETE: Rack Insertion at (2.36, 0.61)", {walker: 2, runner: 1})
+        w.feed(">>> PALLET DOCK COMPLETE: Rack Insertion at (4.76, 0.25)", {walker: 2, runner: 1})
         w.feed("[LiftController] Moving lift", {walker: 2, runner: 1, deck: 1})              # lift: not judged
         w.feed(">>> STARTING PALLET REVERSE DOCKING: Station Reverse Docking", {walker: 5, runner: 3, deck: 1})
         self.assertEqual([x[0] for x in w.windows], ["Rack Insertion"])
@@ -405,20 +509,20 @@ class GtJson(unittest.TestCase):
         self.assertEqual(rack.bad(), {"left_fork_link|Mini_Pallet_A2_T1/Runner_C": 1})
 
     def test_pushed_threshold(self):
-        a = (2.55, 0.36, 0.02, 180.0)
+        a = (5.40, 0.00, 0.02, 180.0)
         # Unity finding 3: the +3 cm offset trial pushed the pallet 12.5 mm
-        d = gt_json.pallet_delta(a, (2.5625, 0.3626, 0.02, 179.98))
+        d = gt_json.pallet_delta(a, (5.4125, 0.0026, 0.02, 179.98))
         self.assertAlmostEqual(d[0], 0.0125)
         self.assertAlmostEqual(d[3], -0.02)
         self.assertTrue(gt_json.pallet_pushed(d))
-        self.assertFalse(gt_json.pallet_pushed(gt_json.pallet_delta(a, (2.552, 0.362, 0.02, 180.9))))
-        self.assertTrue(gt_json.pallet_pushed(gt_json.pallet_delta(a, (2.55, 0.36, 0.02, 181.1))))   # > 1 deg
-        self.assertTrue(gt_json.pallet_pushed(gt_json.pallet_delta(a, (2.5535, 0.36, 0.02, 180.0))))  # > 3 mm
+        self.assertFalse(gt_json.pallet_pushed(gt_json.pallet_delta(a, (5.402, 0.002, 0.02, 180.9))))
+        self.assertTrue(gt_json.pallet_pushed(gt_json.pallet_delta(a, (5.40, 0.00, 0.02, 181.1))))   # > 1 deg
+        self.assertTrue(gt_json.pallet_pushed(gt_json.pallet_delta(a, (5.4035, 0.00, 0.02, 180.0))))  # > 3 mm
         # yaw wraps: 359.5 -> 0.4 is +0.9 deg, not -359.1
         self.assertAlmostEqual(gt_json.pallet_delta((0, 0, 0, 359.5), (0, 0, 0, 0.4))[3], 0.9)
 
     def test_deposit_check(self):
-        st = cfg("locations_mini_dorm.yaml")["stations"]["station_1"]
+        st = cfg("locations_mini_arena.yaml")["stations"]["station_1"]
         xy, dz, ok = gt_json.deposit_check((st["x"] + 0.01, st["y"], st["height"] + 0.002, 270.0), st)
         self.assertTrue(ok)
         self.assertAlmostEqual(xy, 0.01)
@@ -427,7 +531,7 @@ class GtJson(unittest.TestCase):
 
     def test_pick_height(self):
         m = cfg("mission_mini.yaml")
-        loc = cfg("locations_mini_dorm.yaml")["packages"]
+        loc = cfg("locations_mini_arena.yaml")["packages"]
         self.assertAlmostEqual(dock_trial.pick_height(loc["package_3"], m), 0.045)   # tier 1
         self.assertAlmostEqual(dock_trial.pick_height(loc["package_4"], m), 0.153)   # tier 2
 

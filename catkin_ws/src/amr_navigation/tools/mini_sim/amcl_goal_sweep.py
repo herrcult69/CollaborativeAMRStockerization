@@ -6,7 +6,7 @@ ground-truth position within --tol (0.06 m) of the goal.
 
 Needs: player (-obstacle 0 recommended) + mini_bringup sim:=true + warehouse_localization + warehouse_navigation,
 all robot_profile:=mini, AMCL initialised at the player's -startPose (initial_pose_x/y/a args, or --set-initial).
-  python3 amcl_goal_sweep.py [--goals goals_mini_dorm.yaml] [--n 10] [--tol 0.06] [--set-initial 0,0,0] [--tag gt]
+  python3 amcl_goal_sweep.py [--goals goals_mini_arena.yaml] [--n 10] [--tol 0.06] [--set-initial 0,0,0] [--tag gt]
 Prints one RESULT line per goal + a summary, appends results/amcl_goals.csv. Exit code 0 = every goal passed.
 """
 import argparse
@@ -57,21 +57,71 @@ def set_initial(x, y, yaw_deg):
     rospy.sleep(2.0)
 
 
+class TrackLog:
+    """--track: localisation error over the whole run, 5 Hz. TF map->drive_center is looked up AT the ground-truth
+    stamp, so driving does not add timing error. A sample is 'moving' when ground truth moved > 2 cm/s or turned
+    > 3 deg/s since the previous sample."""
+
+    def __init__(self, gt, tf_buf, tag):
+        self.gt, self.tf_buf, self.tag = gt, tf_buf, tag
+        self.rows, self.prev = [], None
+        self.timer = rospy.Timer(rospy.Duration(0.2), self._tick)
+
+    def _tick(self, _):
+        g = self.gt.get()
+        if g is None or (self.prev is not None and g[3] <= self.prev[3]):
+            return
+        try:
+            t = self.tf_buf.lookup_transform("map", "drive_center", rospy.Time.from_sec(g[3]), rospy.Duration(0.1))
+        except (tf2_ros.LookupException, tf2_ros.ConnectivityException, tf2_ros.ExtrapolationException):
+            return
+        m = (t.transform.translation.x, t.transform.translation.y, quat_yaw(t.transform.rotation))
+        moving = False
+        if self.prev is not None:
+            dt = g[3] - self.prev[3]
+            moving = (math.hypot(g[0] - self.prev[0], g[1] - self.prev[1]) / dt > 0.02
+                      or abs(norm_angle(g[2] - self.prev[2])) / dt > math.radians(3.0))
+        self.prev = g
+        self.rows.append(dict(tag=self.tag, t=g[3], gt_x=g[0], gt_y=g[1], gt_yaw_deg=math.degrees(g[2]),
+                              err_m=math.hypot(m[0] - g[0], m[1] - g[1]),
+                              yaw_err_deg=math.degrees(norm_angle(m[2] - g[2])), moving=moving))
+
+    def summary(self):
+        out = {}
+        for name, sel in (("moving", True), ("still", False)):
+            e = [r["err_m"] for r in self.rows if r["moving"] == sel]
+            y = [abs(r["yaw_err_deg"]) for r in self.rows if r["moving"] == sel]
+            out[name + "_n"] = len(e)
+            out[name + "_max_mm"] = 1000 * max(e) if e else float("nan")
+            out[name + "_mean_mm"] = 1000 * sum(e) / len(e) if e else float("nan")
+            out[name + "_yaw_max_deg"] = max(y) if y else float("nan")
+            out[name + "_yaw_mean_deg"] = sum(y) / len(y) if y else float("nan")
+        return out
+
+    def save(self):
+        self.timer.shutdown()       # freeze the sample set: summary() and the CSV see the same rows
+        for r in list(self.rows):
+            append_csv("amcl_track.csv", r)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--goals", default=os.path.join(HERE, "goals_mini_dorm.yaml"))
+    ap.add_argument("--goals", default=os.path.join(HERE, "goals_mini_arena.yaml"))
     ap.add_argument("--n", type=int, default=10)
     ap.add_argument("--tol", type=float, default=0.06)
     ap.add_argument("--timeout", type=float, default=90.0, help="per goal, sim seconds")
     ap.add_argument("--settle", type=float, default=1.5)
     ap.add_argument("--set-initial", default="", help="x,y,yawdeg published on /initialpose first")
     ap.add_argument("--tag", default="")
+    ap.add_argument("--track", action="store_true",
+                    help="also log the localisation error at 5 Hz for the whole run (results/amcl_track.csv) and "
+                         "print max/mean while moving and while still")
     args = ap.parse_args(rospy.myargv()[1:])
     rospy.init_node("mini_amcl_goal_sweep", anonymous=True)
 
     with open(args.goals) as f:
         goals = yaml.safe_load(f)["goals"]
-    goals = [goals[i % len(goals)] for i in range(args.n)]
+    goals = [goals[i % len(goals)] for i in range(args.n if args.n > 0 else len(goals))]   # --n 0: the whole file
     gt, amcl = PoseTracker("/ground_truth/odom"), AmclPose()
     tf_buf = tf2_ros.Buffer()
     tf2_ros.TransformListener(tf_buf)
@@ -80,6 +130,7 @@ def main():
         return 1
     if args.set_initial:
         set_initial(*[float(v) for v in args.set_initial.split(",")])
+    track = TrackLog(gt, tf_buf, args.tag) if args.track else None
     client = actionlib.SimpleActionClient("move_base", MoveBaseAction)
     if not client.wait_for_server(rospy.Duration(30.0)):
         result_line("amcl_goals", tag=args.tag, ok=False, why="no_move_base")
@@ -125,6 +176,9 @@ def main():
         append_csv("amcl_goals.csv", row)
         result_line("amcl_goal", **row)
     result_line("amcl_goals", tag=args.tag, ok=passed == len(goals), passed=passed, total=len(goals))
+    if track:
+        track.save()
+        result_line("amcl_track", tag=args.tag, **track.summary())
     return 0 if passed == len(goals) else 1
 
 

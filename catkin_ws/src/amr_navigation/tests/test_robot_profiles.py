@@ -186,9 +186,9 @@ class RobotProfileTests(unittest.TestCase):
         self.assertEqual(params["/milestone2_mission/rack_legs/span"].value, 0.25)
         self.assertEqual(params["/milestone2_mission/floor_max_height"].value, 0.09)
         self.assertEqual(params["/milestone2_mission/stack_max_step"].value, 0.10)
-        # Mini_Dorm bay A1 holds tier 1 (0.020) and tier 2 (0.128): separate pallets, not a stack.
+        # Mini_Arena bay A1 holds tier 1 (0.020) and tier 2 (0.128): separate pallets, not a stack.
         from amr_navigation.locations import pick_unit
-        table = self.yaml_cfg("locations_mini_dorm.yaml")["packages"]
+        table = self.yaml_cfg("locations_mini_arena.yaml")["packages"]
         self.assertEqual(pick_unit(table, "package_3", max_step=mission["stack_max_step"]), ["package_3"])
         # A pallet stacked directly on a tier-1 load (+0.090, bay A2 has no tier-2 pallet) is carried with it.
         stacked = dict(table, extra={"x": table["package_2"]["x"], "y": table["package_2"]["y"],
@@ -199,17 +199,17 @@ class RobotProfileTests(unittest.TestCase):
         # lift heights stay inside the mini travel (xstack_mini.urdf lift_joint 0..0.170)
         for key in ("transit_lift_height", "deposit_lift_height"):
             self.assertTrue(0.0 <= mission[key] <= 0.170, key)
-        # the mini locations_file default is the Unity Mini_Dorm export (one station: station_1)
-        self.assertIn("locations_mini_dorm", (self.nav / "launch/warehouse_autonav.launch").read_text())
-        if (self.nav / "config/locations_mini_dorm.yaml").is_file():
+        # the mini locations_file default is the Unity Mini_Arena export (one station: station_1)
+        self.assertIn("locations_mini_arena", (self.nav / "launch/warehouse_autonav.launch").read_text())
+        if (self.nav / "config/locations_mini_arena.yaml").is_file():
             params = self.load("warehouse_autonav.launch", "mini", ("launch_mission:=true",)).params
             self.assertEqual(params["/milestone2_mission/station"].value, "station_1")
             self.assertIn("/milestone2_mission/stations/station_1/x", params)
 
     def test_mini_localization_selects_placeholder_map(self):
         server = next(n for n in self.load("warehouse_localization.launch", "mini").nodes if n.type == "map_server")
-        self.assertIn("mini_dorm_01.yaml", server.args)
-        metadata = yaml.safe_load((self.nav / "maps" / "mini_dorm_01.yaml").read_text())
+        self.assertIn("mini_arena_ref_pallets.yaml", server.args)
+        metadata = yaml.safe_load((self.nav / "maps" / "mini_arena_ref_pallets.yaml").read_text())
         self.assertEqual(metadata["resolution"], 0.025)
         self.assertTrue((self.nav / "maps" / metadata["image"]).is_file())
 
@@ -255,6 +255,26 @@ class RobotProfileTests(unittest.TestCase):
         # masked rays (range_max + 1 = 13 m) become NaN: obstacles behind are not cleared through the blind arc
         self.assertTrue(12.0 < rng["upper_threshold"] < 13.0)
         self.assertTrue(math.isnan(rng["upper_replacement_value"]))
+
+    def test_mini_rviz_configs(self):
+        def load_rviz(name):
+            raw = (self.nav / "rviz" / name).read_bytes()
+            self.assertNotIn(b"\r\n", raw, name)
+            return yaml.safe_load(raw)["Visualization Manager"]["Displays"]
+
+        demo = load_rviz("mini_demo.rviz")
+        debug = load_rviz("mini_debug.rviz")
+        for name, displays in (("mini_demo.rviz", demo), ("mini_debug.rviz", debug)):
+            with self.subTest(config=name):
+                scans = [d for d in displays if d["Class"] == "rviz/LaserScan"
+                         and d["Topic"] == "/scan_filtered" and d["Enabled"]]
+                self.assertEqual(len(scans), 1)
+        for d in demo:
+            self.assertFalse(d["Class"] == "rviz/Map" and "costmap" in d.get("Topic", ""), d["Name"])
+        self.assertFalse([d for d in demo if d["Class"] in ("rviz/PoseArray", "rviz/TF")])
+        robot = [d for d in demo if d["Class"] == "rviz/RobotModel"]
+        self.assertEqual(len(robot), 1)
+        self.assertTrue(robot[0]["Enabled"])
 
     def test_xstack_profile_values_unchanged(self):
         params = self.load("warehouse_navigation.launch", "xstack").params

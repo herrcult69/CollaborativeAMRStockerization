@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
 Safety check (brief #6, Unity finding 1): the robot must never touch the walker (Mini_Obstacle, a 0.10 m cylinder that
-walks across the arena at map x 0.85, y -0.75..+0.75, and stops ~2 cm before touching anything in its path).
+walks across Mini_Arena at map x 2.60, y -1.35..+1.35, and stops ~2 cm before touching anything in its path).
 
-Sends move_base goals back and forth across the walker line (default (0.20, y) <-> (1.60, y) for a few lanes y, both
+Sends move_base goals back and forth across the walker line (default (2.00, y) <-> (3.40, y) for a few lanes y, both
 headings) and counts, from /ground_truth/fork_contacts, every new contact between a robot link and Mini_Obstacle.
 Pass = 0 robot|Mini_Obstacle contacts and every goal SUCCEEDED (the robot holds while the walker blocks, then
 continues when it leaves; the walker turns back after 3 s).
 
 Needs: player with -obstacle 1 + mini_bringup + warehouse_localization + warehouse_navigation (robot_profile:=mini).
-  python3 walker_cross_check.py [--rounds 4] [--lanes "-0.2,0.0,0.2"] [--timeout 120] [--tag t]
+  python3 walker_cross_check.py [--rounds 4] [--lanes "-0.6,-0.3,0.0"] [--timeout 120] [--tag t]
 Prints RESULT lines, appends results/walker_cross.csv. Exit code 0 = pass.
 """
 import argparse
@@ -35,9 +35,9 @@ def walker_contacts(counts):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--rounds", type=int, default=4, help="goals per lane")
-    ap.add_argument("--lanes", default="-0.2,0.0,0.2", help="map y of the drive lanes")
-    ap.add_argument("--x0", type=float, default=0.20)
-    ap.add_argument("--x1", type=float, default=1.60)
+    ap.add_argument("--lanes", default="-0.6,-0.3,0.0", help="map y of the drive lanes (>= 0.36 m from Box 1)")
+    ap.add_argument("--x0", type=float, default=2.00)
+    ap.add_argument("--x1", type=float, default=3.40)
     ap.add_argument("--timeout", type=float, default=120.0, help="per goal, sim seconds")
     ap.add_argument("--tag", default="")
     ap.add_argument("--goals", default="", help="instead of lanes: x,y,yawdeg;x,y,yawdeg;... visited --rounds times")

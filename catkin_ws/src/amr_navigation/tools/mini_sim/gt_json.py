@@ -1,5 +1,5 @@
 """
-Pure helpers for the Unity Mini_Dorm ground-truth JSON topics (std_msgs/String), no ROS imports:
+Pure helpers for the Unity Mini_Arena ground-truth JSON topics (std_msgs/String), no ROS imports:
 
 /ground_truth/pallets       {"Mini_Pallet_A1_T1": [x, y, z, yaw_deg], ...}   map frame, z = base height
 /ground_truth/fork_contacts {"stamp": s, "max_impulse": N*s, "active": [...], "<robot link>|<object>": starts, ...}
@@ -23,7 +23,7 @@ PUSH_YAW = 1.0        # deg
 
 
 def unity_key(location_entry):
-    """locations_mini_dorm.yaml entry -> /ground_truth/pallets key ("Pallets/Mini_Pallet_A1_T1" -> "Mini_Pallet_A1_T1")."""
+    """locations_mini_arena.yaml entry -> /ground_truth/pallets key ("Pallets/Mini_Pallet_A1_T1" -> "Mini_Pallet_A1_T1")."""
     return str(location_entry["unity"]).split("/")[-1]
 
 

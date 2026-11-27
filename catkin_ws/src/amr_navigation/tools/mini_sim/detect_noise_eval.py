@@ -2,13 +2,13 @@
 """
 Offline noise evaluation of the mini pallet detectors (no ROS, no Unity).
 
-Scans are synthesised by ray casting the Mini_Dorm scene at the scan plane (0.0775 m), from the scene builder
-constants (make_placeholder_map.py: walls, rack posts, tier-1 load boxes, station, static box; tier-2 pallets,
-shelves and all pallet runners are off the scan plane). The C1 is modelled like the Unity publisher: 500 rays over
+Scans are synthesised by ray casting the Mini_Arena scene at the scan plane (0.0775 m), from the in_scan solids of
+config/arena_mini_geometry.yaml (make_placeholder_map.solids: walls, rack posts, tier-1 load boxes, station, static
+boxes; tier-2 pallets, shelves and all pallet runners are off the scan plane). The C1 is modelled like the Unity publisher: 500 rays over
 360 deg, angle_min -pi, range 0.05-12 m, Gaussian range noise sigma (clamped), from laser_link = drive_center +
 0.143 m forward.
 
-For every package of config/locations_mini_dorm.yaml the robot stands where milestone2_mission measures it: the
+For every package of config/locations_mini_arena.yaml the robot stands where milestone2_mission measures it: the
 rack stage (dock stop + rack_standoff along the dock heading), facing the pallet, plus a robot pose offset
 (lateral / yaw). The pose handed to the detector ("expected", from AMCL in the mission) has a random error of
 up to --exp-err m / --exp-yaw deg. Each trial takes the mission's N scans, runs the detector on each and combines
@@ -53,16 +53,9 @@ POCKET_FRONT, TIP_BEHIND = 0.0875, 0.078   # fork engagement around the pallet c
 
 
 def scene_boxes_map():
-    """Axis-aligned boxes (x0, x1, y0, y1) in the ROS map frame at the scan plane."""
-    boxes = list(scene.obstacles())
-    t, W, L = scene.WALL_T, scene.ARENA_W, scene.ARENA_L
-    boxes += [(-t, W + t, -t, 0.0), (-t, W + t, L, L + t), (-t, 0.0, -t, L + t), (W, W + t, -t, L + t)]
-    out = []
-    for ax0, ax1, ay0, ay1 in boxes:
-        xa, ya = scene.arena_to_map(ax0, ay0)
-        xb, yb = scene.arena_to_map(ax1, ay1)
-        out.append((min(xa, xb), max(xa, xb), min(ya, yb), max(ya, yb)))
-    return out
+    """Axis-aligned boxes (x0, x1, y0, y1) in the ROS map frame at the scan plane: every in_scan solid of
+    config/arena_mini_geometry.yaml, pallets included (walls one cell thick outward, as in the reference map)."""
+    return scene.solids(scene.load_geometry(), pallets=True)
 
 
 def ray_box(ox, oy, dx, dy, b):
@@ -234,7 +227,7 @@ def main():
 
     with open(os.path.join(PKG, "config", "mission_mini.yaml")) as f:
         mission = yaml.safe_load(f)
-    with open(os.path.join(PKG, "config", "locations_mini_dorm.yaml")) as f:
+    with open(os.path.join(PKG, "config", "locations_mini_arena.yaml")) as f:
         locations = yaml.safe_load(f)
     sigmas = [float(s) for s in args.sigmas.split(",")]
     lats = [float(v) for v in args.lats.split(",")]

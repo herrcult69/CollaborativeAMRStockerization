@@ -42,7 +42,7 @@
   <param name="/use_sim_time" value="true" />
 
   <!-- Named locations: object centres in map, exported from Unity (Tools > Export ROS Locations) -->
-  <arg name="locations_file" default="$(eval find('amr_navigation') + '/config/' + ('locations_mini_dorm' if arg('robot_profile') == 'mini' else 'locations_milestone_3') + '.yaml')" />
+  <arg name="locations_file" default="$(eval find('amr_navigation') + '/config/' + ('locations_mini_arena' if arg('robot_profile') == 'mini' else 'locations_milestone_3') + '.yaml')" />
   <arg name="package" default="package_5" />
   <!-- drive_center stops this far in front of the pallet centre when docked -->
   <arg name="pallet_dock_offset" default="0.342" />

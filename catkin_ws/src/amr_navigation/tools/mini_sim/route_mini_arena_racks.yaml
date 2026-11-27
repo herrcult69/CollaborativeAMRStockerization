@@ -1,0 +1,17 @@
+# AMCL route for task mini-arena6 R3: close passes in front of Rack A and Rack B (their approach / stage poses, where
+# the repeating 0.25 m posts and the tier-1 loads are in view) and beside Box 1 / Box 2, then home. Same format and
+# frame as goals_mini_arena.yaml (map frame = spawn; x, y m; yaw deg). Turning clearance >= 0.36 m to every solid
+# (tests/test_mini_harness.py); the stage poses are 0.54 m from the rack, the Box 2 passes 0.40 m.
+#   python3 amcl_goal_sweep.py --goals route_mini_arena_racks.yaml --n 0 --track --tag <map>_<params>
+goals:
+  - [1.800, -0.05,   0]   # below Box 1 (0.45 m)
+  - [3.400,  0.70,   0]   # below Box 2 (0.40 m)
+  - [4.460,  0.25,   0]   # Rack A A3 approach
+  - [4.760,  0.00,   0]   # Rack A A2 stage, facing the rack (0.54 m)
+  - [4.460, -0.25,   0]   # Rack A A1 approach
+  - [3.975, -0.76, 270]   # Rack B B1 stage, facing the rack (0.54 m)
+  - [4.225, -0.46, 270]   # Rack B B2 approach
+  - [3.400,  0.70, 180]   # below Box 2 again, other heading
+  - [1.800,  1.05, 180]   # through the passage above Box 1 (0.45 m)
+  - [0.300,  0.46,  90]   # station approach
+  - [0.000,  0.00,   0]   # home

@@ -7,7 +7,9 @@ Publishes: /cmd_vel (to robot driver), /velocity_gate/state (diagnostic state),
 /velocity_gate/blocker (map-frame cloud closing a given-up passage in the global costmap)
 """
 import math
+import sys
 import threading
+import time
 
 import rospy
 import tf2_ros
@@ -19,7 +21,8 @@ from std_msgs.msg import Header, String
 from std_srvs.srv import Empty
 from visualization_msgs.msg import Marker, MarkerArray
 
-from amr_navigation.gate_logic import DEFAULTS, GateLogic, blocker_points, path_heading_error, path_remaining
+from amr_navigation.gate_logic import (DEFAULTS, GateLogic, blocker_points, global_stretch, path_heading_error,
+                                       path_remaining)
 
 
 class VelocityGate:
@@ -113,7 +116,7 @@ class VelocityGate:
         glob = self._to_base(p_map, plan)
         i = min(range(len(glob)), key=lambda k: glob[k][0] ** 2 + glob[k][1] ** 2)
         with self.lock:
-            self.logic.band_update(local, glob[i:i + 120], now)
+            self.logic.band_update(local, global_stretch(glob, i, self.logic.p), now)
 
     def on_reinit_timer(self, _):
         """Apply logic.reinit_active to TEB (force_reinit_new_goal_dist 0.0 = rebuild the band every cycle)."""
@@ -436,7 +439,24 @@ class VelocityGate:
         self.shield_pub.publish(arr)
 
 
+def wait_for_clock(timeout, clock_ok, wall=time.monotonic, sleep=time.sleep, shutdown=rospy.is_shutdown):
+    """Poll clock_ok() for up to `timeout` s of WALL time. False = sim time never started."""
+    deadline = wall() + timeout
+    while not clock_ok() and not shutdown():
+        if wall() >= deadline:
+            return False
+        sleep(0.1)
+    return True
+
+
 if __name__ == "__main__":
     rospy.init_node("velocity_gate")
+    # /clock race (mini-arena6 R5): started before Unity published /clock, sim time stayed at 0 for the whole run and
+    # the gate never forwarded /cmd_vel. Exit instead; the launch file respawns the gate.
+    if rospy.get_param("/use_sim_time", False):
+        clock_timeout = rospy.get_param("~clock_timeout", 10.0)
+        if not wait_for_clock(clock_timeout, lambda: not rospy.Time.now().is_zero()):
+            rospy.logerr("[gate] no /clock within %.0f s (wall time) with use_sim_time: exiting for respawn", clock_timeout)
+            sys.exit(1)
     VelocityGate()
     rospy.spin()

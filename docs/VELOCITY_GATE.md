@@ -318,11 +318,15 @@ Full list with units, side effects and tuning recipes: [`TUNING.md`](TUNING.md).
 | `cross_x_max`, `cross_zone_w`, `cross_check_dist` | 1.50, 1.50, 0.90 m | crossing watch zone and threat check radius |
 | `cross_v_window`, `cross_v_min_span`, `cross_v_min` | 0.40 s, 0.25 s, 0.15 m/s | lateral velocity baseline / threshold |
 | `cross_confirm`, `cross_t_horizon`, `cross_assoc_gap`, `cross_max_extent` | 3, 1.8 s, 0.35 m, 0.80 m | crossing confirmation and tracking |
+| `cross_reshape` | 0 (off; mini 0.05 m) | a track whose cluster extent changes more than this in one scan (neighbour swap, merge/split, part dropped) restarts its velocity baseline |
 | `cross_w_max` | 0.45 rad/s | skip crossing detection while turning faster (= max_vel_theta, effectively off) |
 | `odom_timeout` | 0.30 s | measured odom older than this -> commanded v/w |
 | `spin_enable`, `spin_enter`, `spin_exit`, `spin_w` | true, 1.05, 0.35 rad, 0.45 rad/s | spin-first hysteresis and speed |
 | `spin_hold_delay`, `spin_min_remaining` | 2.0 s, 0.50 m | HOLD [blocked] rotation delay; no spin near the goal |
 | `reinit_enable`, `reinit_bulge`, `reinit_ratio`, `reinit_cusp_seg` | true, 0.50 m, 1.60, 0.03 m | TEB band monitor: bad-band tests |
+| `reinit_bulge_ratio`, `reinit_min_len`, `reinit_min_glen` | 0 (off; mini 1.10), 0.80 m, 0.30 m | a bulge also needs local/global length >= ratio (loop, not corner cut); detour test minimum band length; global-stretch floor |
+| `band_global_len` | 0 (= 120 global-plan poses; mini 3.0 m) | length of global plan the band monitor compares the TEB local plan with; must exceed the TEB lookahead (120 poses are only 1.5 m with the mini 0.0125 m NavFn pose spacing) |
+| `~clock_timeout` (velocity_gate.py) | 10 s wall | with `/use_sim_time`, the gate exits (respawned by the launch file) if sim time has not started by then |
 | `reinit_confirm`, `reinit_cooldown`, `reinit_hold`, `reinit_min_override` | 2, 3.0 s, 0.40 s, 0.50 s | reinit trigger and window |
 | `~teb_ns`, `~local_plan_topic` | /move_base/TebLocalPlannerROS, `<teb_ns>/local_plan` | node wiring for the band monitor |
 | `release_rate`, `clear_margin`, `clear_time` | 1.0 /s, 0.10 m, 0.80 s | speed-up ramp, release condition |

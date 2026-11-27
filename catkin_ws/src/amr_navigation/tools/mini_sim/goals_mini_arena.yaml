@@ -1,0 +1,23 @@
+# move_base goals for amcl_goal_sweep.py in Unity Mini_Arena (6 x 3 m). ROS map frame = robot spawn, as
+# config/locations_mini_arena.yaml and config/arena_mini_geometry.yaml: +x along the arena, +y left. x, y in m, yaw in deg.
+# Open band x 0..4.4, y -1..1 (MiniArenaBuilder layout check). Box 1 x 1.70..1.90 / y 0.40..0.60, Box 2
+# x 3.30..3.50 / y 1.10..1.30, station y >= 1.30, Rack B front y -1.30 (x 3.835..4.365), Rack A front x 5.30.
+# The walker lane is x 2.60 (y -1.35..1.35): goals alternate sides so most legs cross it (run with -obstacle 0 for
+# AMCL sweeps). Every goal needs TURNING clearance: footprint turn radius 0.293 m (tail 0.27, half width 0.115)
+# -> >= 0.36 m to every solid (any height) and to the walker lane; tests/test_mini_harness.py checks it.
+goals:
+  - [0.50,  0.00,   0]
+  - [2.00, -0.50,   0]
+  - [3.50,  0.00,   0]
+  - [4.40,  0.00,   0]   # in front of Rack A (approach line x 4.46)
+  - [4.20, -0.60, 270]   # facing Rack B
+  - [1.30, -0.90,   0]
+  - [1.00,  0.60,  90]
+  - [3.40,  0.60,  90]   # beside Box 2
+  - [4.20,  0.60,  90]
+  - [1.20,  0.00, 180]
+  - [3.60, -0.70, 180]
+  - [0.30,  0.60,  90]   # below the station
+  - [1.00, -0.60,   0]
+  - [0.50, -0.80, 270]
+  - [0.00,  0.00,   0]

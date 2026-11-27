@@ -1,0 +1,14 @@
+0.000000000  Node Startup
+1.000000000 INFO /move_base [x.py:1(f)] [topics: /clock, /rosout] >>> PALLET DETECTED (odom): (9.000, 9.000, 0.00 deg) | other node
+35.000000000 INFO /milestone2_mission [milestone2_mission.py:93(detect_pallet)] [topics: /clock, /rosout] >>> PALLET DETECTED (odom): (5.400, -0.007, 179.60 deg) | expected (5.398, 0.008, 179.68) | lateral +0.0 mm, depth +0.0 mm, yaw +0.00 deg | 36 scans
+45.000000000 INFO /milestone2_mission [milestone2_mission.py:131(match_step)] [topics: /clock, /rosout] >>> TURN MATCH Rack Staging 1/2: odometry turn error -0.45 deg (159 points, rms 3.9 mm)
+55.000000000 INFO /milestone2_mission [milestone2_mission.py:131(match_step)] [topics: /clock, /rosout] >>> TURN MATCH Rack Staging 2/2: odometry turn error +0.20 deg (92 points, rms 3.2 mm)
+55.000000000 INFO /milestone2_mission [milestone2_mission.py:160(turn_matched)] [topics: /clock, /rosout] >>> TURN MATCH Rack Staging: dock line corrected by -0.25 deg (odometry turn error)
+60.000000000 INFO /milestone2_mission [docking.py:220(dock_reverse)] [topics: /clock, /rosout] >>> STARTING PALLET REVERSE DOCKING: Rack Insertion
+60.000000000 INFO /milestone2_mission [docking.py:221(dock_reverse)] [topics: /clock, /rosout] Target drive_center: (5.21, 0.00) | Locked Yaw: 179.3 deg | Max Creep Speed: -0.05m/s
+65.000000000 WARN /milestone2_mission [docking.py:302(dock_reverse)] [topics: /clock, /rosout] [Rack Insertion] Entry check failed: Lateral -1.0mm | Tips +23.0mm | YawErr -5.14 deg (attempt 1/3)
+68.000000000 INFO /milestone2_mission [docking.py:298(dock_reverse)] [topics: /clock, /rosout] [Rack Insertion] Entry check passed: Lateral +0.4mm | Tips +1.8mm | YawErr -0.31 deg
+75.000000000 INFO /milestone2_mission [docking.py:288(dock_reverse)] [topics: /clock, /rosout] >>> PALLET DOCK COMPLETE: Rack Insertion at (5.210, 0.000), Yaw: 179.37 deg (Dist: 0.008m | Lateral: -0.1mm | YawErr: +0.02 deg)
+130.000000000 INFO /milestone2_mission [milestone2_mission.py:93(detect_pallet)] [topics: /clock, /rosout] >>> STATION DETECTED (odom): (0.319, 1.0, 270.0 deg) | x
+140.000000000 INFO /milestone2_mission [docking.py:220(dock_reverse)] [topics: /clock, /rosout] >>> STARTING PALLET REVERSE DOCKING: Station Reverse Docking
+150.000000000 INFO /milestone2_mission [docking.py:288(dock_reverse)] [topics: /clock, /rosout] >>> PALLET DOCK COMPLETE: Station Reverse Docking at (0.3, 1.0), Yaw: 270.0 deg (Dist: 0.008m | Lateral: -0.1mm | YawErr: +0.02 deg)

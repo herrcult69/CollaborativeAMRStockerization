@@ -1,11 +1,12 @@
 # XStack Mini sim test harness (plan section 7, tests 2-6)
 
-Headless Unity player (`Unity/.build/mini_dorm/MiniDorm.exe`, Windows host) + ROS in the container `ros1_amr_core`.
+Unity player (`Unity/.build/mini_arena/MiniArena.exe`, scene `Mini_Arena`, 6 x 3 m, Windows host) + ROS in the container `ros1_amr_core`.
 All scripts are Python 3 / rospy, run **in the container** from this folder, print one
 `RESULT test=<name> k=v ...` line per trial and append a CSV under `results/` (gitignored; the folder is
 bind-mounted, so the host sees it as `catkin_ws/src/amr_navigation/tools/mini_sim/results/`).
 
-Frames: ROS `map` = robot spawn (frame of `config/locations_mini_dorm.yaml` and `maps/mini_dorm_01`).
+Frames: ROS `map` = robot spawn (frame of `config/locations_mini_arena.yaml`, `config/arena_mini_geometry.yaml`
+and the `maps/mini_arena_*` maps). Arena layout: `.agents/report-sonnet-unity-a1.md` / the geometry yaml.
 `-startPose x,y,yawdeg` is in that frame; `/odom` and `/ground_truth/odom` both start at it, so they compare
 directly. AMCL takes the same start, **yaw in rad** (`initial_pose_a`).
 
@@ -20,11 +21,11 @@ cd /catkin_ws/src/amr_navigation/tools/mini_sim
 # A. robot interface: roscore + ROS-TCP endpoint (0.0.0.0:10000) + laser TF + scan filter (/scan -> /scan_filtered)
 roslaunch amr_navigation mini_bringup.launch sim:=true
 ```
-Host (Git Bash or PowerShell), player, headless; kill with `taskkill //F //IM MiniDorm.exe` (Git Bash) or
-`Stop-Process -Name MiniDorm`:
+Host (Git Bash or PowerShell), player, headless (drop `-batchmode -nographics` for the 1280x720 window); kill with
+`taskkill //F //IM MiniArena.exe` (Git Bash) or `Stop-Process -Name MiniArena`:
 ```bash
-cd Unity/.build/mini_dorm
-./MiniDorm.exe -batchmode -nographics -logFile $PWD/player.log [-startPose x,y,yawdeg] [-wheelOdom 0|1] \
+cd Unity/.build/mini_arena
+./MiniArena.exe -batchmode -nographics -logFile $PWD/player.log [-startPose x,y,yawdeg] [-wheelOdom 0|1] \
                [-scanNoise 0.01] [-obstacle 0|1] [-timeScale 1]
 ```
 Check: `rostopic hz /scan /odom /ground_truth/odom /lift_state` (10 / 50 / 20 / 10 Hz) and the first
@@ -32,7 +33,7 @@ Check: `rostopic hz /scan /odom /ground_truth/odom /lift_state` (10 / 50 / 20 / 
 
 For navigation tests add (container, after A; the map server needs nothing from Unity):
 ```bash
-# B. map_server + AMCL on the placeholder map (or a gmapping map: map_file:=...), start = player -startPose
+# B. map_server + AMCL on the mini default map (or another: map_file:=...), start = player -startPose
 roslaunch amr_navigation warehouse_localization.launch robot_profile:=mini initial_pose_x:=0 initial_pose_y:=0 initial_pose_a:=0
 # C. move_base (TEB, mini costmaps) + velocity_gate + scan_clearing
 roslaunch amr_navigation warehouse_navigation.launch robot_profile:=mini
@@ -41,15 +42,16 @@ Or everything in one (bridge + robot_state_publisher + filter + AMCL + move_base
 run `mini_bringup` then:
 `roslaunch amr_navigation warehouse_autonav.launch robot_profile:=mini [launch_mission:=true package:=...]`.
 
-`maps/mini_dorm_01` is a PLACEHOLDER drawn from `MiniDormBuilder.cs` (walls, rack posts, station, static box,
-no pallets): regenerate with `python3 make_placeholder_map.py` after changing the arena, replace with a gmapping
-map when one exists (`roslaunch amr_navigation warehouse_mapping.launch robot_profile:=mini` with the player at
-the spawn, then `rosrun map_server map_saver -f /catkin_ws/src/amr_navigation/maps/mini_dorm_02`).
+Maps (see `maps/README.md`): `mini_arena_ref` / `mini_arena_ref_pallets` are drawn from
+`config/arena_mini_geometry.yaml` by `python3 make_placeholder_map.py` (re-run it after the Unity builder rewrites
+the geometry); `mini_arena_01` is the gmapping map (`roslaunch amr_navigation warehouse_mapping.launch
+robot_profile:=mini` with the player at the spawn, drive a closed loop, then `rosrun map_server map_saver -f
+/catkin_ws/src/amr_navigation/maps/mini_arena_01`).
 
 ## Test 2: teleop vs ground truth (`teleop_odom_check.py`)
 Setup A only (nothing else may publish `/cmd_vel`). Player in open space with 1.3 m free ahead:
 ```bash
-./MiniDorm.exe -batchmode -nographics -logFile $PWD/p.log -startPose 0.3,0,0 -wheelOdom 1 -obstacle 0
+./MiniArena.exe -batchmode -nographics -logFile $PWD/p.log -startPose 0.3,0,0 -wheelOdom 1 -obstacle 0
 python3 teleop_odom_check.py --tag wheel1          # 1.0 m at 0.10 m/s, then 360 deg at 0.5 rad/s
 ```
 `RESULT test=teleop_straight ... pos_err_m yaw_err_deg gt_travel_m` and `test=teleop_spin360 ... gt_drift_m`.
@@ -86,7 +88,7 @@ miss into turn and detection error.
 ## Test 3: self-hits and blind arc (`scan_selfhit_check.py`)
 Setup A. Robot still, nothing real within 0.25 m of the lidar:
 ```bash
-./MiniDorm.exe -batchmode -nographics -logFile $PWD/p.log -startPose 1.0,0,0 -obstacle 0 [-scanNoise 0.01]
+./MiniArena.exe -batchmode -nographics -logFile $PWD/p.log -startPose 1.0,0,0 -obstacle 0 [-scanNoise 0.01]
 python3 scan_selfhit_check.py --tag noise0
 ```
 Pass = no finite return < 0.25 m in `/scan_filtered`. Reports the raw self-hit sectors (deg), the masked
@@ -95,8 +97,8 @@ blind arc and the clear field (expected ~218 deg).
 ## Test 4: AMCL goal sweep (`amcl_goal_sweep.py`)
 Setup A + B + C, player `-obstacle 0` (start at the spawn, or pass the same pose to AMCL):
 ```bash
-./MiniDorm.exe -batchmode -nographics -logFile $PWD/p.log -obstacle 0 [-wheelOdom 1]
-python3 amcl_goal_sweep.py --n 10 --tag wheel1     # goals: goals_mini_dorm.yaml (map frame)
+./MiniArena.exe -batchmode -nographics -logFile $PWD/p.log -obstacle 0 [-wheelOdom 1]
+python3 amcl_goal_sweep.py --n 15 --tag wheel1     # goals: goals_mini_arena.yaml (map frame)
 ```
 Per goal: `goal_err_m` (ground truth vs goal; pass <= 0.06), `amcl_err_m` / `amcl_yaw_err_deg` (AMCL vs ground
 truth), move_base state and time. `--set-initial x,y,yawdeg` re-initialises AMCL first.
@@ -118,7 +120,7 @@ pwsh -File dock_sweep.ps1 -Package package_4 -WheelOdom 0 -Tag gt_t2      # tier
 ```
 Defaults: `-Lats 0,5,-5,10,-10,15,-15` (mm) `-Yaws 0,2,-2,4,-4` (deg), `-TimeScale 1`, `-ScanNoise 0`.
 `-Lats` / `-Yaws` are comma-separated strings (e.g. `-Lats "10,-10" -Yaws 0`), which works with `pwsh -File`.
-The script kills any running MiniDorm.exe first: two players on the endpoint interleave their ground truth.
+The script kills any running MiniArena.exe first: two players on the endpoint interleave their ground truth.
 `-TimeScale 2` was checked live (brief #4): the 0/0 trial matches x1 within 0.5 mm.
 One trial by hand (container, player already started at the printed pose):
 ```bash
@@ -127,7 +129,7 @@ python3 dock_trial.py package_3 --lat-mm 10 --yaw-deg -2 --tag gt
 ```
 Ground truth from the player (JSON `std_msgs/String`, parsed by `gt_json.py`):
 - `/ground_truth/pallets` `{"Mini_Pallet_A1_T1": [x, y, z, yaw_deg], ...}`: key = the locations `unity:`
-  field without `Pallets/` (package -> key via `locations_mini_dorm.yaml`).
+  field without `Pallets/` (package -> key via `locations_mini_arena.yaml`).
 - `/ground_truth/fork_contacts`: cumulative contact starts per `"<robot link>|<object>"` pair, plus `max_impulse`.
   The trial snapshots both before the run, after the insertion and after the lift, and judges the differences.
 
@@ -143,7 +145,7 @@ CSV columns added: `new_contacts`, `bad_contacts` (`pair:n;...`), `max_impulse` 
 `pallet_dyaw_deg`, `pushed`, `pick_q`, `pallet_rise_mm`, `lifted`. A missing topic (older player) gives `n/a`
 instead of a failure. `--pallet-topic` / `-PalletTopic` switches to a legacy Odometry / PoseStamped pose topic.
 If `results/dock_sweep.csv` has the old columns it is renamed to `dock_sweep.csv.old1` first.
-Packages (from `locations_mini_dorm.yaml`): tier 1 `package_2` (A2), `package_3` (A1), `package_5` (B1);
+Packages (from `locations_mini_arena.yaml`): tier 1 `package_2` (A2), `package_3` (A1), `package_5` (B1);
 tier 2 `package_1` (A3), `package_4` (A1, above package_3), `package_6` (B2).
 
 ## Test 6: full mission (`mission_check.py`)
@@ -154,7 +156,7 @@ python3 mission_check.py --package package_2 --tag tier1        # start right af
 ```
 Then restart the player and repeat with `package:=package_1` (tier 2, `--tag tier2`). The station defaults to
 `station_1`; the mission uses `config/mission_mini.yaml` (heights, detectors, dock path) and
-`config/locations_mini_dorm.yaml`. Picked slots are remembered on the master across runs: after restarting the
+`config/locations_mini_arena.yaml`. Picked slots are remembered on the master across runs: after restarting the
 player, reset them with `rosparam set /warehouse_inventory/empty "[]"`.
 Success = the mission logs `SUCCESS: MILESTONE 2 MISSION COMPLETE!`, ground truth ends at the station stage
 (<= 0.10 m), and the picked pallet (`/ground_truth/pallets`) rests on the station: centre within 0.03 m of the
@@ -168,13 +170,14 @@ over the rest of the run (driving, lifting, carrying on the deck) are reported o
 ## Walker safety (`walker_cross_check.py`)
 Setup A + B + C, player `-obstacle 1`. Sends move_base goals across the walker line and counts every new
 `<robot link>|Mini_Obstacle` contact start from `/ground_truth/fork_contacts`; pass = 0 contacts and all goals
-SUCCEEDED. Lanes: `python3 walker_cross_check.py --rounds 4 --lanes 0.0,-0.2`; mission-like tour:
-`python3 walker_cross_check.py --rounds 5 --goals "1.75,0.0,0;0.15,-0.14,90;1.75,-0.3,0;0.3,0.3,180"`.
+SUCCEEDED. Walker lane x 2.60; default drive x 2.00 <-> 3.40 on lanes y -0.6 / -0.3 / 0.0:
+`python3 walker_cross_check.py --rounds 4`; mission-like tour (Rack A approach, station approach, Rack B approach):
+`python3 walker_cross_check.py --rounds 5 --goals "4.40,0.0,0;0.30,0.46,90;3.975,-0.46,270;1.0,0.0,180"`.
 Results: `results/walker_cross.csv`.
 
 ## Offline: detection under lidar noise (`detect_noise_eval.py`)
 No ROS / Unity needed (host: `uv run --with pyyaml python detect_noise_eval.py [--trials 40] [--tune]`). It ray casts
-the Mini_Dorm scene at the scan plane from the builder constants (as `make_placeholder_map.py`), adds Gaussian range
+the Mini_Arena scene at the scan plane (`in_scan` solids of `config/arena_mini_geometry.yaml`, as the maps), adds Gaussian range
 noise (`--sigmas 0,0.005,0.01,0.02`), puts the robot at every package's (and the station's) detection stage with
 lateral / yaw offsets, gives the detector an expected pose with an AMCL-like error, runs the mission's own detector and
 `aggregate_detections` over the configured number of scans, and reports detection rate and p95 lateral / depth / yaw /

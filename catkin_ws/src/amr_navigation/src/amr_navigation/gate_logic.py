@@ -55,6 +55,7 @@ DEFAULTS = dict(
     cross_assoc_gap=0.35,     # Max centroid jump to associate a cluster across scans (m)
     cross_confirm=3,          # Consecutive scans a crossing threat must persist
     cross_max_extent=0.80,    # Ignore clusters longer than this (walls, rack faces) (m)
+    cross_reshape=0.0,        # Track extent change per scan above this restarts its velocity baseline (merge/split/swap) (m); 0 = off
     cross_w_max=0.45,         # Skip crossing detection while |w| exceeds this (rad/s); 0.45 = max_vel_theta = off
     blocker_half_width=0.60,  # Half-length of the GIVEUP blocker line across the passage (m)
     blocker_ttl=60.0,         # How long the global-costmap blocker stays published (s)
@@ -70,13 +71,34 @@ DEFAULTS = dict(
     spin_min_remaining=0.50,  # No spin when less plan than this is left (goal-yaw rotation belongs to TEB) (m)
     reinit_enable=True,       # Band monitor: ask TEB to rebuild its band when it looks wrong (see band_health)
     reinit_bulge=0.50,        # Local plan this far from the global plan = bad band (m)
+    reinit_bulge_ratio=0.0,   # >0: a bulge also needs local/global length >= this (loop, not a corner cut); 0 = bulge alone
     reinit_ratio=1.60,        # Local plan this many times longer than the global stretch it covers = bad band
+    reinit_min_len=0.80,      # Detour test only for local plans longer than this (m)
+    reinit_min_glen=0.30,     # Floor on the global stretch length in the length ratio (m)
     reinit_cusp_seg=0.03,     # Segments shorter than this are ignored by the cusp test (m)
     reinit_confirm=2,         # Consecutive bad local plans before a reinit is requested
     reinit_cooldown=3.0,      # Min time between detector-triggered reinits (s)
     reinit_hold=0.40,         # How long TEB re-initialises every cycle (and the gate outputs zero) (s)
     reinit_min_override=0.50,  # An override (HOLD / spin / GIVEUP) shorter than this does not trigger a reinit (s)
+    band_global_len=0.0,      # Global-plan stretch handed to the band monitor (m, from the nearest pose); 0 = 120 poses
 )
+
+
+def global_stretch(plan_xy, i, p):
+    """The part of the global plan the band monitor compares TEB's local plan with, from index i.
+
+    band_global_len <= 0: 120 poses (the original count: ~3 m at 0.025 m pose spacing, but only 1.5 m with the
+    mini's ~0.0125 m NavFn poses, shorter than a 2 m TEB band). > 0: poses until that much plan length is covered.
+    """
+    if p["band_global_len"] <= 0.0:
+        return plan_xy[i:i + 120]
+    out, walked = [plan_xy[i]], 0.0
+    for k in range(i + 1, len(plan_xy)):
+        walked += math.hypot(plan_xy[k][0] - plan_xy[k - 1][0], plan_xy[k][1] - plan_xy[k - 1][1])
+        out.append(plan_xy[k])
+        if walked >= p["band_global_len"]:
+            break
+    return out
 
 
 def blocker_points(gap, p):
@@ -135,21 +157,29 @@ def band_health(local_xy, global_xy, p):
     if path_remaining((0.0, 0.0, 0.0), global_xy) < p["spin_min_remaining"]:
         return False, ""
 
-    segs = list(zip(global_xy[:-1], global_xy[1:]))
-    bulge = max(min(_seg_dist(x, y, a[0], a[1], b[0], b[1]) for a, b in segs) for x, y in local_xy)
-    if bulge > p["reinit_bulge"]:
-        return True, "bulge %.2fm" % bulge
-
     local_len = sum(math.hypot(local_xy[k + 1][0] - local_xy[k][0], local_xy[k + 1][1] - local_xy[k][1])
                     for k in range(len(local_xy) - 1))
-    if local_len > 0.8:
+
+    def length_ratio():
+        """Local plan length over the global stretch it covers (floored at reinit_min_glen)."""
         def nearest(pt):
             return min(range(len(global_xy)), key=lambda k: (global_xy[k][0] - pt[0]) ** 2 + (global_xy[k][1] - pt[1]) ** 2)
         i0, i1 = sorted((nearest(local_xy[0]), nearest(local_xy[-1])))
         g_len = sum(math.hypot(global_xy[k + 1][0] - global_xy[k][0], global_xy[k + 1][1] - global_xy[k][1])
                     for k in range(i0, i1))
-        if local_len > p["reinit_ratio"] * max(g_len, 0.30):
-            return True, "detour x%.1f" % (local_len / max(g_len, 0.30))
+        return local_len / max(g_len, p["reinit_min_glen"])
+
+    segs = list(zip(global_xy[:-1], global_xy[1:]))
+    bulge = max(min(_seg_dist(x, y, a[0], a[1], b[0], b[1]) for a, b in segs) for x, y in local_xy)
+    # reinit_bulge_ratio > 0: a bulge only counts when the band is also longer than the plan (a loop goes out and comes
+    # back); a corner cut or the other side of an obstacle bulges as far but is shorter / equal.
+    if bulge > p["reinit_bulge"] and (p["reinit_bulge_ratio"] <= 0.0 or length_ratio() >= p["reinit_bulge_ratio"]):
+        return True, "bulge %.2fm" % bulge
+
+    if local_len > p["reinit_min_len"]:
+        ratio = length_ratio()
+        if ratio > p["reinit_ratio"]:
+            return True, "detour x%.1f" % ratio
 
     prev = None
     for k in range(len(local_xy) - 1):
@@ -235,13 +265,15 @@ class GateLogic:
         # Only compact, fully-seen clusters are trackable: skip long extents and FOV-edge-truncated ones.
         n_pts = len(self._last_points)
         edge_pts = {self._last_points[0], self._last_points[-1]} if n_pts else set()
-        good = []
+        good, extents = [], []
         for c in clusters:
-            if math.hypot(c[-1][0] - c[0][0], c[-1][1] - c[0][1]) > p["cross_max_extent"]:
+            ext = math.hypot(c[-1][0] - c[0][0], c[-1][1] - c[0][1])
+            if ext > p["cross_max_extent"]:
                 continue
             if edge_pts and any(q in edge_pts for q in c):
                 continue
             good.append(c)
+            extents.append(ext)
         centroids = [(sum(q[0] for q in c) / len(c), sum(q[1] for q in c) / len(c)) for c in good]
 
         dt = (now - self._prev_scan_t) if self._prev_scan_t is not None else None
@@ -258,7 +290,7 @@ class GateLogic:
 
         cg, sg = math.cos(self._gyaw), math.sin(self._gyaw)
         old, tracks, used = self._tracks, [], set()
-        for cx, cy in centroids:
+        for (cx, cy), ext in zip(centroids, extents):
             pos = (self._gx + cx * cg - cy * sg, self._gy + cx * sg + cy * cg)
             best, best_d = None, p["cross_assoc_gap"]
             for i, tr in enumerate(old):
@@ -271,8 +303,12 @@ class GateLogic:
             if best is not None:
                 used.add(best)
                 hist = [h for h in old[best]["hist"] if now - h[0] <= p["cross_v_window"] + 1e-6]
+                # A different-sized cluster took the track (neighbour swap, merge, split, part dropped from the scan):
+                # its centroid jump is not motion, so restart the velocity baseline but keep the track.
+                if p["cross_reshape"] > 0.0 and abs(ext - old[best]["ext"]) > p["cross_reshape"]:
+                    hist = []
             hist.append((now, pos[0], pos[1]))
-            tracks.append({"pos": pos, "hist": hist, "local": (cx, cy)})
+            tracks.append({"pos": pos, "hist": hist, "local": (cx, cy), "ext": ext})
         self._tracks = tracks
 
         threat = None

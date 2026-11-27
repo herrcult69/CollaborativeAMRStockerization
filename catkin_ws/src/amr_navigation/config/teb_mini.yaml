@@ -18,3 +18,12 @@ inflation_dist: 0.20
 # Test 4 target: ground truth within 6 cm of the goal, which includes the AMCL error (~1-2 cm).
 xy_goal_tolerance: 0.04
 yaw_goal_tolerance: 0.15
+
+# "Turns too wide" (mini-arena6 B2, tools/mini_sim/turn_metrics.py, 21 goals x 2 baselines): 64 % of the extra path
+# was a goal-yaw hook (forward arc past the goal, then a 0.025 m/s creep back), the rest corner arcs off the NavFn
+# path. TEB was time-optimal with no pull to the plan. The four values below together: lateral deviation from the plan mean
+# 0.15 -> 0.09 m (max 0.42 -> 0.16), deviation in turns 0.14 -> 0.08 m, 21/21 goals, band-monitor reinits 0.
+global_plan_viapoint_sep: 0.15     # was -0.1 (off): follow the NavFn path ...
+weight_viapoint: 5.0               # ... (was 0)
+weight_shortest_path: 5.0          # was 0: a long arc costs more than turning in place ...
+weight_optimaltime: 0.2            # ... and saving time counts less (was 1.0); time to goal still dropped 3-4 %

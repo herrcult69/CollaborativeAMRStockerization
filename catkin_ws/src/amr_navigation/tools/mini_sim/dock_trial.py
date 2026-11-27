@@ -14,7 +14,7 @@ player with -startPose (dock_sweep.ps1 does that on the Windows host):
           entry check + retries), stops after the insertion and judges it from ground truth. Then (unless
           --no-lift) lifts to the pick height (entry + pick_rise from mission_mini.yaml) and checks the pallet rose.
 
-Ground truth (Unity Mini_Dorm, std_msgs/String JSON, see gt_json.py): /ground_truth/odom (robot),
+Ground truth (Unity Mini_Arena, std_msgs/String JSON, see gt_json.py): /ground_truth/odom (robot),
 /ground_truth/pallets (pallet key = locations `unity:` field without "Pallets/"), /ground_truth/fork_contacts
 (cumulative contact starts per "<robot link>|<object>" pair). Snapshots: before the run, after the insertion,
 after the lift; contacts are judged on the differences.
@@ -44,7 +44,7 @@ from mini_sim_common import append_csv, load_yaml, result_line
 
 
 def start_pose(package, lat_mm, yaw_deg):
-    loc = load_yaml("locations_mini_dorm.yaml")["packages"][package]
+    loc = load_yaml("locations_mini_arena.yaml")["packages"][package]
     mission = load_yaml("mission_mini.yaml")
     yaw = math.radians(float(loc["yaw"]))
     ux, uy = math.cos(yaw), math.sin(yaw)

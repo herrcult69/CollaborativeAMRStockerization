@@ -36,7 +36,7 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $Player) {
     # tools/mini_sim -> amr_navigation -> src -> catkin_ws -> CollaborativeAMRStockerization -> workspace root
     $root = (Resolve-Path (Join-Path $here "..\..\..\..\..\..")).Path
-    $Player = Join-Path $root "Unity\.build\mini_dorm\MiniDorm.exe"
+    $Player = Join-Path $root "Unity\.build\mini_arena\MiniArena.exe"
 }
 if (-not (Test-Path $Player)) { throw "Unity player not found: $Player (build it with MiniPlayerBuild.Build)" }
 if (-not $Tag) { $Tag = "wheel$WheelOdom" }
@@ -58,7 +58,7 @@ $inv = [System.Globalization.CultureInfo]::InvariantCulture
 $LatList = @($Lats -split '[,\s]+' | Where-Object { $_ -ne '' } | ForEach-Object { [double]::Parse($_, $inv) })
 $YawList = @($Yaws -split '[,\s]+' | Where-Object { $_ -ne '' } | ForEach-Object { [double]::Parse($_, $inv) })
 # Only one player may be connected: a leftover one would interleave its ground truth with this trial's
-Get-Process MiniDorm -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process MiniArena -ErrorAction SilentlyContinue | Stop-Process -Force
 $total = $LatList.Count * $YawList.Count; $n = 0; $passed = 0
 foreach ($yaw in $YawList) {
     foreach ($lat in $LatList) {

@@ -28,10 +28,10 @@
     <param name="srt" value="0.02" />
     <param name="str" value="0.01" />
     <param name="stt" value="0.02" />
-    <!-- mini: +-5 m keeps the 0.025 m grid small (the arena is 1.8 x 3.0 m around the spawn) -->
-    <param name="xmin" value="$(eval -5.0 if arg('robot_profile') == 'mini' else -20.0)" />
-    <param name="ymin" value="$(eval -5.0 if arg('robot_profile') == 'mini' else -20.0)" />
-    <param name="xmax" value="$(eval 5.0 if arg('robot_profile') == 'mini' else 20.0)" />
-    <param name="ymax" value="$(eval 5.0 if arg('robot_profile') == 'mini' else 20.0)" />
+    <!-- mini: the 6 x 3 m Mini_Arena spans map x -0.5..5.5, y -1.5..1.5 around the spawn; 1 m margin keeps the 0.025 m grid small -->
+    <param name="xmin" value="$(eval -1.5 if arg('robot_profile') == 'mini' else -20.0)" />
+    <param name="ymin" value="$(eval -2.5 if arg('robot_profile') == 'mini' else -20.0)" />
+    <param name="xmax" value="$(eval 6.5 if arg('robot_profile') == 'mini' else 20.0)" />
+    <param name="ymax" value="$(eval 2.5 if arg('robot_profile') == 'mini' else 20.0)" />
   </node>
 </launch>

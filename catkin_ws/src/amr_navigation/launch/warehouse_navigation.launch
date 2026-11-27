@@ -60,7 +60,8 @@
   <!-- Clearing-only scan for the costmaps (laser_clearing source in costmap_common.yaml): removes the trails
        dynamic obstacles leave between lidar rays and in the blind rear arc. -->
   <node pkg="amr_navigation" type="scan_clearing.py" name="scan_clearing" output="screen" />
-  <node pkg="amr_navigation" type="velocity_gate.py" name="velocity_gate" output="screen">
+  <!-- respawn: the gate exits if /clock never starts (sim time frozen at 0, see velocity_gate.wait_for_clock) -->
+  <node pkg="amr_navigation" type="velocity_gate.py" name="velocity_gate" output="screen" respawn="true" respawn_delay="2">
     <param name="hold_timeout" value="$(arg gate_hold_timeout)" />
     <param name="base_frame" value="$(arg base_frame)" />
     <rosparam if="$(eval arg('robot_profile') == 'mini')" command="load" file="$(find amr_navigation)/config/gate_mini.yaml" />

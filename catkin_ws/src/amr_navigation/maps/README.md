@@ -28,7 +28,12 @@ explored this time. Pair it with a `locations_milestone_3.yaml` exported from th
 Mapped with gmapping with obstacles removed/disabled, ensuring corridors and aisles are clean free space
 for global path planning.
 
-`mini_dorm_01` (2026-11-26) is a PLACEHOLDER for the XStack Mini dorm arena (`robot_profile:=mini`), drawn at
-0.025 m by `tools/mini_sim/make_placeholder_map.py` from the Unity `MiniDormBuilder.cs` constants (walls, rack
-posts, station, static box; no pallets). Map frame = robot spawn, the frame of `config/locations_mini_dorm.yaml`.
-Replace it with the gmapping map of the Unity `Mini_Dorm` scene (plan runbook step 12) when one exists.
+XStack Mini, Unity `Mini_Arena` (6 x 3 m, `robot_profile:=mini`, 2026-11-27). Map frame = robot spawn, the frame
+of `config/locations_mini_arena.yaml` and `config/arena_mini_geometry.yaml`. All at 0.025 m.
+- `mini_arena_ref`: drawn by `tools/mini_sim/make_placeholder_map.py` from the `in_scan` solids of
+  `config/arena_mini_geometry.yaml` (walls, rack posts, station, static boxes; no pallets). Regenerate it when the
+  Unity builder rewrites the geometry (`tests/test_mini_harness.py` fails until you do).
+- `mini_arena_ref_pallets`: the same plus the pallet parts in the scan plane (tier-1 load boxes).
+- `mini_arena_01`: gmapping of the arena (task mini-arena6 R2b), if present.
+The `warehouse_localization` / `warehouse_autonav` mini default is the map that tracked best in the R3 AMCL
+comparison (`.agents/report-sonnet-ros-b1.md`).

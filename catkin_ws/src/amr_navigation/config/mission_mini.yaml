@@ -47,10 +47,11 @@ undock_tolerance: 0.02
 stage_tolerance: 0.02
 entry_lift_speed: 0.02
 fine_lift_speed: 0.02
-handover_radius: 0.15              # move_base -> MoveToPoint (default 0.5 m; the arena is 1.8 x 3.0 m)
+handover_radius: 0.15              # move_base -> MoveToPoint (default 0.5 m; mini-scale arena)
 
 # ---- Pallet / station detection under lidar noise (brief #5, tools/mini_sim/detect_noise_eval.py) ----
-# Offline evaluation on synthetic C1 scans of the Mini_Dorm scene, Gaussian range noise sigma, robot +-20 mm / +-3 deg
+# Offline evaluation on synthetic C1 scans (numbers below: old 1.8 x 3 m scene; the sigma 0.01 gate is re-checked on
+# Mini_Arena by tests/test_mini_harness.py NoiseRobustDetection), Gaussian range noise sigma, robot +-20 mm / +-3 deg
 # at the stage, AMCL error +-20 mm / +-1 deg on the expected pose; mission-style aggregation; p95 errors:
 #   sigma 0.01: tier 1 + tier 2 (rack legs) 100 %, fork 3.1 mm, depth 2.5 mm; station 100 %, 1.0 mm
 #   sigma 0.02: tier 1 98 % / tier 2 99 %, fork 4.2 mm, depth 5.5 mm; station 100 %, 2.1 mm
