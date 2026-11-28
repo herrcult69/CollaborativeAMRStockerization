@@ -27,6 +27,7 @@
     roslaunch amr_navigation docking.launch dock_x:=6.0 dock_y:=5.0 dock_yaw:=270.0 dock_speed:=0.08
   =============================================================================
 -->
+  <arg name="use_imu" default="false" doc="mini only: gyro EKF run (player -imu 1); loads config/mission_mini_imu.yaml" />
   <arg name="robot_profile" default="xstack" doc="xstack, legacy or mini (mini: the node params below that config/mission_mini.yaml defines come from that yaml, not from these args)" />
   <param name="/use_sim_time" value="true" />
 
@@ -46,5 +47,7 @@
     <param unless="$(eval arg('robot_profile') == 'mini')" name="dock_tolerance" value="$(arg dock_tolerance)" />
     <param unless="$(eval arg('robot_profile') == 'mini')" name="fork_offset" value="$(arg fork_offset)" />
     <rosparam if="$(eval arg('robot_profile') == 'mini')" command="load" file="$(find amr_navigation)/config/mission_mini.yaml" />
+    <!-- gyro EKF (use_imu): overrides on top of mission_mini.yaml -->
+    <rosparam if="$(eval arg('robot_profile') == 'mini' and arg('use_imu'))" command="load" file="$(find amr_navigation)/config/mission_mini_imu.yaml" />
   </node>
 </launch>

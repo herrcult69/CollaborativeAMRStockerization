@@ -38,6 +38,7 @@
     roslaunch amr_navigation test_dock_reverse.launch package:=package_21 pallet_dock_offset:=0.342 dock_speed:=0.12
   =============================================================================
 -->
+  <arg name="use_imu" default="false" doc="mini only: gyro EKF run (player -imu 1); loads config/mission_mini_imu.yaml" />
   <arg name="robot_profile" default="xstack" doc="xstack, legacy or mini (mini: the node params below that config/mission_mini.yaml defines come from that yaml, not from these args)" />
   <param name="/use_sim_time" value="true" />
 
@@ -75,5 +76,7 @@
     <param if="$(arg skip_staging)" name="skip_staging" value="true" />
     <param if="$(arg stop_after_insert)" name="stop_after_insert" value="true" />
     <rosparam if="$(eval arg('robot_profile') == 'mini')" command="load" file="$(find amr_navigation)/config/mission_mini.yaml" />
+    <!-- gyro EKF (use_imu): overrides on top of mission_mini.yaml -->
+    <rosparam if="$(eval arg('robot_profile') == 'mini' and arg('use_imu'))" command="load" file="$(find amr_navigation)/config/mission_mini_imu.yaml" />
   </node>
 </launch>

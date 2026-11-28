@@ -7,6 +7,7 @@
          roslaunch amr_navigation warehouse_navigation.launch robot_profile:=mini
        (warehouse_autonav.launch already starts its own bridge, TF and filter: use it instead of this file, not with it.) -->
   <arg name="sim" default="true" doc="true: Unity over ROS-TCP; false: real robot (ESP32 rosserial + RPLIDAR C1)" />
+  <arg name="use_imu" default="false" doc="true: gyro + wheel EKF publishes /odom + odom TF (launch/ekf_mini.launch)" />
 
   <!-- Real robot ports (sim:=false only) -->
   <arg name="base_port" default="/dev/ttyUSB0" doc="ESP32 drive/lift board (rosserial)" />
@@ -46,4 +47,7 @@
     <arg name="robot_profile" value="mini" />
   </include>
   <include file="$(find amr_navigation)/launch/scan_filter_mini.launch" />
+
+  <!-- use_imu: the EKF fuses /wheel_odom + /imu into /odom (the robot then publishes /wheel_odom, no odom TF) -->
+  <include if="$(arg use_imu)" file="$(find amr_navigation)/launch/ekf_mini.launch" />
 </launch>

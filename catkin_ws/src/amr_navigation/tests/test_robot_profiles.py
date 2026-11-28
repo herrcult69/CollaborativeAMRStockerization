@@ -220,7 +220,10 @@ class RobotProfileTests(unittest.TestCase):
                            {(j.attrib["name"], j.attrib["type"], j.find("parent").attrib["link"],
                              j.find("child").attrib["link"]) for j in model.findall("joint")})
         mini, mini_tree = tree("xstack_mini.urdf")
-        self.assertEqual(mini_tree, tree("xstack_amr.urdf")[1])
+        # the mini's only extra: imu_link on drive_center (task mini-speed-imu, the gyro for config/ekf_mini.yaml)
+        imu = ({"imu_link"}, {("imu_joint", "fixed", "drive_center", "imu_link")})
+        self.assertTrue(imu[0] <= mini_tree[0] and imu[1] <= mini_tree[1])
+        self.assertEqual((mini_tree[0] - imu[0], mini_tree[1] - imu[1]), tree("xstack_amr.urdf")[1])
         mass = sum(float(l.find("inertial/mass").attrib["value"]) for l in mini.findall("link")
                    if l.find("inertial") is not None)
         self.assertTrue(1.8 <= mass <= 2.1, mass)

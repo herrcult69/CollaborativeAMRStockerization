@@ -31,6 +31,11 @@ cd Unity/.build/mini_arena
 Check: `rostopic hz /scan /odom /ground_truth/odom /lift_state` (10 / 50 / 20 / 10 Hz) and the first
 `[MiniSimArgs]` lines of `player.log` (a bad argument is logged there and skips the rest).
 
+Gyro (task mini-speed-imu): `-imu 1 [-imuPreset calibrated|pessimistic]` adds `/imu` (100 Hz) and moves the wheels
+to `/wheel_odom` with no odom TF. Then ROS must start the EKF (`use_imu:=true` on mini_bringup / warehouse_autonav),
+which publishes `/odom` + odom TF. Without `-imu 1` keep `use_imu:=false` (else two `/odom` or none). Always add
+`-wheelOdom 1` with `-imu 1`, or `/wheel_odom` is ground truth and the gyro test proves nothing.
+
 For navigation tests add (container, after A; the map server needs nothing from Unity):
 ```bash
 # B. map_server + AMCL on the mini default map (or another: map_file:=...), start = player -startPose
@@ -166,6 +171,16 @@ station deposit) are the windows from the docking node's `STARTING PALLET REVERS
 COMPLETE/FAILED`; inside them the dock_trial insert rules apply (`insert_contacts`, `insert_bad_contacts`). Contacts
 over the rest of the run (driving, lifting, carrying on the deck) are reported only (`new_contacts`,
 `other_flagged_contacts`, `max_impulse`).
+
+Dock line-up (task dock-lineup, mini only, `config/mission_mini.yaml`): before each reverse (rack and station)
+`dock_reverse` drives forward along the dock line when the start is > `pre_align_tol` (4 mm) or `pre_align_yaw`
+(2 deg) off, at most `pre_align_max` (0.30 m), and logs `[<label>] PRE-ALIGN: lateral a -> b mm, yaw c -> d deg,
+x m`. The reverse tilt is clamped to `dock_max_tilt` (5 deg) and after the entry check it steers with
+`lat_gain_inner` (1.5) so the fork tips do not swing in the pocket. xstack / legacy defaults keep all three off.
+Task dock-bounded (`bound_pre_stage: 1`): no forward move in the dock (pre-align at `pre_align_speed`, retry
+pull-out, which now line-follows too) passes the pre-stage point (standoff + approach = 0.75 m from the dock
+target); it stops 0.02 m short and logs `FORWARD LIMIT reached`, and the PRE-ALIGN line gains `| along a / limit b m`.
+Diagnose a rack insertion with `fork_yaw_trace.py` (log + `pose_log.py --rate 20` CSV + `/ground_truth/pallets`).
 
 ## Walker safety (`walker_cross_check.py`)
 Setup A + B + C, player `-obstacle 1`. Sends move_base goals across the walker line and counts every new

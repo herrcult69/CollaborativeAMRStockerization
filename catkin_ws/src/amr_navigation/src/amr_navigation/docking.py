@@ -79,7 +79,29 @@ DOCK_PATH_DEFAULTS = dict(
     fine_lift_speed=0.04,      # lift speed for pick / deposit moves at the rack or station (m/s)
     handover_radius=0.50,      # move_base -> MoveToPoint handover distance to the pre-stage goal (m)
     lat_gain=2.5,              # dock_reverse line controller: tilt = atan(lat_gain * lateral error)
+    pre_align_tol=0.0,         # dock_reverse pre-align: lateral offset (m) above which it first drives forward
+                               # along the dock line to line up (0 = off)
+    pre_align_yaw=2.0,         # pre-align also when the heading is this far off the line (deg)
+    pre_align_max=0.30,        # forward travel limit of the pre-align (m)
+    dock_max_tilt=10.0,        # reverse line controller tilt clamp (deg)
+    lat_gain_inner=-1.0,       # lat_gain once the entry check passed (tips at the pocket); < 0 = keep lat_gain
+    pre_align_speed=-1.0,      # forward speed of the pre-align / bounded pull-out (m/s); <= 0 = undock_speed
+    bound_pre_stage=0.0,       # 1 = no forward move in dock_reverse past the pre-stage point (standoff + approach
+                               # from the dock target); 0 = off (pre_align_max bound, pull-out to the start pose)
+    pre_align_stop=-1.0,       # pre-align stops once lateral <= this (m); < 0 = pre_align_tol / 2
+    pre_align_need=0.0,        # 1 = cap the pre-align travel at the need: |lateral| / tan(PRE_ALIGN_TILT) + margin
+    undock_dist=0.0,           # undock this far (m) from the dock target along the line; 0 = back to the stage pose
+    retry_runway=0.0,          # bounded retry pull-out goes only to along entry_along + this (m); 0 = to the reverse start
 )
+
+PRE_ALIGN_TILT = math.radians(10.0)   # tilt clamp of the forward pre-align (not inside the pallet, so no fork limit)
+FORWARD_LIMIT_MARGIN = 0.02           # forward moves stop this far (m) before dock_reverse's forward_limit
+PRE_ALIGN_NEED_MARGIN = 0.03          # pre_align_need: travel cap = |lateral| / tan(PRE_ALIGN_TILT) + this (m)
+
+
+def pre_stage_limit(standoff, approach, on):
+    """dock_reverse forward_limit: the pre-stage point's distance from the dock target (standoff + approach), 0 = off."""
+    return float(standoff) + float(approach) if float(on) > 0.0 else 0.0
 
 
 def dock_path_params(get_param):
@@ -109,6 +131,20 @@ def reverse_line_command(x, y, yaw, tx, ty, line_yaw, v_max, k_lat=2.5, max_tilt
     # Tight clamp so the robot cannot swing the forks sideways
     w = max(-0.18, min(0.18, 1.6 * (yaw_des - e_yaw)))
     return v, w, along, e_lat, e_yaw
+
+
+def pre_align_command(x, y, yaw, tx, ty, line_yaw, v, k_lat, max_tilt=PRE_ALIGN_TILT):
+    """
+    Forward line-following onto the same axis as reverse_line_command (driving away from the target, facing
+    line_yaw): d(e_lat)/dt = v * sin(e_yaw) with v > 0, so the tilt is away from the offset side.
+    :return: (v, w, e_lat, e_yaw)
+    """
+    ux, uy = math.cos(line_yaw), math.sin(line_yaw)
+    e_lat = -(x - tx) * uy + (y - ty) * ux
+    e_yaw = normalize_angle(yaw - line_yaw)
+    yaw_des = -max(-max_tilt, min(max_tilt, math.atan(k_lat * e_lat)))
+    w = max(-0.18, min(0.18, 1.6 * (yaw_des - e_yaw)))
+    return abs(v), w, e_lat, e_yaw
 
 
 class ProgressWatch:
@@ -177,7 +213,9 @@ class PalletDockingController:
 
     def dock_reverse(self, target_x, target_y, dock_yaw=None, speed=None, pos_tolerance=None, label="Pallet Insertion", fork_offset=0.0,
                      entry_lat_tol=None, entry_along=0.50, fork_tip=0.54, retries=2, contact_tol=None,
-                     stall_timeout=1.5, k_lat=2.5, retry_speed=0.10):
+                     stall_timeout=1.5, k_lat=2.5, retry_speed=0.10, max_tilt_deg=10.0, k_lat_inner=-1.0,
+                     pre_align_tol=0.0, pre_align_yaw=2.0, pre_align_max=0.30, forward_limit=0.0,
+                     pre_align_speed=None, pre_align_stop=-1.0, pre_align_need=False, retry_runway=0.0):
         """
         Reverse into the pallet pocket towards (target_x, target_y), steering drive_center onto
         the pallet axis (dock_yaw through the target) and forbidding in-place spinning.
@@ -202,6 +240,23 @@ class PalletDockingController:
         :param stall_timeout: Seconds (sim time) without 5 mm of progress before the approach counts as stalled.
         :param k_lat: Lateral gain of the line controller (reverse_line_command), 1/m.
         :param retry_speed: Forward speed (m/s) of the pull-out before a retry (undock), e.g. the dock-path undock_speed.
+        :param max_tilt_deg: Tilt clamp of the reverse line controller (deg).
+        :param k_lat_inner: Lateral gain once the entry check passed (tips at the pocket); < 0 keeps k_lat.
+        :param pre_align_tol: If > 0 and the start is more than this off the line (m), or pre_align_yaw (deg) off
+                              in heading, first drive forward along the line (pre_align_command, retry_speed) until
+                              within half of both or pre_align_max (m) travelled; the retry start is that pose.
+        :param forward_limit: If > 0, distance (m) from the target along the dock line (the pre-stage point) that no
+                              forward move here may pass: the pre-align and the retry pull-out stop at
+                              forward_limit - FORWARD_LIMIT_MARGIN ("FORWARD LIMIT reached"); the pre-align is then
+                              not capped by pre_align_max, and the pull-out line-follows (pre_align_command) back to
+                              the start along the line, further while still off the line. 0 = off (today).
+        :param pre_align_speed: Forward speed (m/s) of the pre-align and the bounded pull-out; None / <= 0 = retry_speed.
+        :param pre_align_stop: The pre-align stops once lateral <= this (m) (and yaw <= pre_align_yaw / 2); < 0 =
+                               pre_align_tol / 2 (today).
+        :param pre_align_need: Cap the pre-align travel at |start lateral| / tan(PRE_ALIGN_TILT) +
+                               PRE_ALIGN_NEED_MARGIN (and pre_align_max): forward only as far as the offset needs.
+        :param retry_runway: If > 0 (with forward_limit), the retry pull-out stops at along entry_along + this, not at
+                             the reverse start: just the runway the line controller needs before the entry check.
         """
         tx = float(target_x)
         ty = float(target_y)
@@ -238,7 +293,19 @@ class PalletDockingController:
         if locked_yaw_rad is None:
             locked_yaw_rad = sample[2]
 
+        fwd_speed = float(pre_align_speed) if pre_align_speed is not None and pre_align_speed > 0.0 else retry_speed
+        forward_limit = float(forward_limit or 0.0)
+        if pre_align_tol > 0.0:
+            sample = self.pre_align(tx, ty, locked_yaw_rad, k_lat, fwd_speed, pre_align_tol,
+                                    math.radians(pre_align_yaw), pre_align_max, label, rate, forward_limit,
+                                    stop_tol=pre_align_stop, need_cap=pre_align_need)
+            if sample is None:
+                return False
+        max_tilt = math.radians(max_tilt_deg)
+
         start_x, start_y = sample[0], sample[1]
+        start_along = (start_x - tx) * math.cos(locked_yaw_rad) + (start_y - ty) * math.sin(locked_yaw_rad)
+        retry_along = min(start_along, entry_along + retry_runway) if retry_runway > 0.0 else start_along
         entry_checked = False
         attempts = 0
         watch = ProgressWatch(stall_timeout)
@@ -264,7 +331,9 @@ class PalletDockingController:
                 return False
 
             dist_to_dock = math.hypot(tx - x, ty - y)
-            v_cmd, w_cmd, along, e_lat, e_yaw = reverse_line_command(x, y, yaw, tx, ty, locked_yaw_rad, v_max, k_lat=k_lat)
+            gain = k_lat_inner if entry_checked and k_lat_inner >= 0.0 else k_lat
+            v_cmd, w_cmd, along, e_lat, e_yaw = reverse_line_command(x, y, yaw, tx, ty, locked_yaw_rad, v_max,
+                                                                     k_lat=gain, max_tilt=max_tilt)
 
             # Stall guard: reversing but not getting closer, so something is in the way
             stalled = watch.stalled(along, rospy.get_time())
@@ -304,9 +373,17 @@ class PalletDockingController:
                     if attempts >= retries:
                         return False
                     attempts += 1
+                    if forward_limit > 0.0:
+                        # Line-follow forward back to the start along the line (lining up on the way), never past
+                        # the forward limit, then reverse again
+                        if self.pre_align(tx, ty, locked_yaw_rad, k_lat, fwd_speed, pre_align_tol,
+                                          math.radians(pre_align_yaw), pre_align_max, label, rate, forward_limit,
+                                          min_along=retry_along, tag="RETRY PULL-OUT",
+                                          stop_tol=pre_align_stop) is None:
+                            return False
                     # Pull forward to where this approach started, then reverse again
-                    if not self.undock(start_x, start_y, dock_yaw=math.degrees(locked_yaw_rad), speed=retry_speed,
-                                       label=label + " Retry Pull-out"):
+                    elif not self.undock(start_x, start_y, dock_yaw=math.degrees(locked_yaw_rad), speed=retry_speed,
+                                         label=label + " Retry Pull-out"):
                         return False
                     watch.reset(rospy.get_time())
                     continue
@@ -322,6 +399,66 @@ class PalletDockingController:
             rate.sleep()
 
         return False
+
+    def pre_align(self, tx, ty, line_yaw, k_lat, speed, tol, yaw_tol, max_dist, label, rate, forward_limit=0.0,
+                  min_along=None, tag="PRE-ALIGN", stop_tol=-1.0, need_cap=False):
+        """
+        dock_reverse fix 1: if the start is more than tol (m) / yaw_tol (rad) off the dock line, drive forward
+        along it (away from the target, no in-place turn) until within half of both or max_dist travelled.
+        forward_limit > 0: stop at along = forward_limit - FORWARD_LIMIT_MARGIN instead of max_dist.
+        min_along (retry pull-out): always drive, until along >= min_along and lined up (tol <= 0: no line-up).
+        stop_tol > 0: lined up = lateral <= stop_tol (else tol / 2). need_cap (pre-align only): also stop after
+        |start lateral| / tan(PRE_ALIGN_TILT) + PRE_ALIGN_NEED_MARGIN (at most max_dist) of travel.
+        :return: the odom sample to start the reverse from, or None (odometry lost / shutdown).
+        """
+        with self.lock:
+            sample = self.sample
+        x0, y0 = sample[0], sample[1]
+        ux, uy = math.cos(line_yaw), math.sin(line_yaw)
+        stop_at = forward_limit - FORWARD_LIMIT_MARGIN if forward_limit > 0.0 else float("inf")
+        _, _, lat0, yaw0 = pre_align_command(x0, y0, sample[2], tx, ty, line_yaw, speed, k_lat)
+        if min_along is None and abs(lat0) <= tol and abs(yaw0) <= yaw_tol:
+            return sample
+        lat, e_yaw, moved, along, limit_hit = lat0, yaw0, 0.0, (x0 - tx) * ux + (y0 - ty) * uy, False
+        lat_stop = stop_tol if stop_tol is not None and stop_tol > 0.0 else tol / 2.0
+        cap = float("inf")
+        if need_cap and min_along is None:
+            cap = min(max_dist, abs(lat0) / math.tan(PRE_ALIGN_TILT) + PRE_ALIGN_NEED_MARGIN)
+        while not rospy.is_shutdown():
+            with self.lock:
+                sample = self.sample
+            x, y, yaw, received, stamp = sample
+            if (time.monotonic() - received > self.receipt_timeout
+                    or abs(rospy.Time.now().to_sec() - stamp) > self.clock_skew_tolerance):
+                self.stop()
+                rospy.logerr("[Docking] Odometry timeout. Stopped.")
+                return None
+            v, w, lat, e_yaw = pre_align_command(x, y, yaw, tx, ty, line_yaw, speed, k_lat)
+            moved = math.hypot(x - x0, y - y0)
+            along = (x - tx) * ux + (y - ty) * uy
+            if along >= stop_at:
+                limit_hit = True
+                break
+            lined = (tol <= 0.0 and min_along is not None) or (abs(lat) <= lat_stop and abs(e_yaw) <= yaw_tol / 2.0)
+            if ((lined and (min_along is None or along >= min_along)) or (forward_limit <= 0.0 and moved >= max_dist)
+                    or moved >= cap):
+                break
+            cmd = Twist()
+            cmd.linear.x = v
+            cmd.angular.z = w
+            self.pub.publish(cmd)
+            rate.sleep()
+        for _ in range(6):
+            self.stop()
+            time.sleep(0.04)
+        if limit_hit:
+            rospy.logwarn("[%s] FORWARD LIMIT reached: along %.3f m >= %.3f m (pre-stage %.3f m)",
+                          label, along, stop_at, forward_limit)
+        rospy.loginfo("[%s] %s: lateral %+.1f -> %+.1f mm, yaw %+.2f -> %+.2f deg, %.3f m%s",
+                      label, tag, lat0 * 1000.0, lat * 1000.0, math.degrees(yaw0), math.degrees(e_yaw), moved,
+                      " | along %.3f / limit %.3f m" % (along, forward_limit) if forward_limit > 0.0 else "")
+        with self.lock:
+            return self.sample
 
     def undock(self, target_x, target_y, dock_yaw=None, speed=0.10, pos_tolerance=0.04, label="Pallet Extraction"):
         """

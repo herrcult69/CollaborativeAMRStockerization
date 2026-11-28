@@ -28,6 +28,7 @@
   <param name="/use_sim_time" value="$(arg use_sim_time)" />
 
   <arg name="robot_profile" default="xstack" doc="xstack, legacy or mini" />
+  <arg name="use_imu" default="false" doc="mini only: gyro + wheel EKF publishes /odom + odom TF (launch/ekf_mini.launch)" />
   <arg name="map_file" default="$(eval find('amr_navigation') + '/maps/' + {'xstack': 'new_map_noobs_03', 'legacy': 'warehouse_training_01', 'mini': 'mini_arena_ref_pallets'}[arg('robot_profile')] + '.yaml')" />
 
   <!-- Initial pose in milestone_3_02 map (axle ground projection at origin) -->
@@ -68,6 +69,11 @@
     <arg name="publish_laser_mount" value="false" />
   </include>
 
+  <!-- 2c. XStack Mini use_imu: EKF /wheel_odom + /imu -> /odom (robot_state_publisher already has imu_link) -->
+  <include if="$(eval arg('robot_profile') == 'mini' and arg('use_imu'))" file="$(find amr_navigation)/launch/ekf_mini.launch">
+    <arg name="publish_imu_mount" value="false" />
+  </include>
+
   <!-- 3. Warehouse Localization (Map Server + AMCL) -->
   <include file="$(find amr_navigation)/launch/warehouse_localization.launch">
     <arg name="robot_profile" value="$(arg robot_profile)" />
@@ -96,6 +102,8 @@
     <param name="pick_level" value="$(arg pick_level)" />
     <rosparam command="load" file="$(arg locations_file)" />
     <rosparam if="$(eval arg('robot_profile') == 'mini')" command="load" file="$(find amr_navigation)/config/mission_mini.yaml" />
+    <!-- gyro EKF (use_imu): overrides on top of mission_mini.yaml -->
+    <rosparam if="$(eval arg('robot_profile') == 'mini' and arg('use_imu'))" command="load" file="$(find amr_navigation)/config/mission_mini_imu.yaml" />
     <param name="package" value="$(arg package)" />
     <param name="station" value="$(arg station)" />
     <param name="rack_standoff" value="$(arg rack_standoff)" />

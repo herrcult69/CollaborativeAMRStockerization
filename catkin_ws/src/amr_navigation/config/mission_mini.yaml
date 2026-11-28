@@ -21,13 +21,31 @@ dock_speed: 0.05
 transit_speed: 0.15                # MoveToPoint (default 0.45 m/s); TEB max_vel_x is 0.20 for the TT motors
 fork_offset: 0.11                  # docking_node.py (standalone dock tests)
 dock_tolerance: 0.02               # docking_node.py
+# Wheel-odom safe value. With the gyro (use_imu:=true) config/mission_mini_imu.yaml overrides it with 0.5.
 max_angular: 0.3                   # MoveToPoint (default 0.65 rad/s). Brief #7: 0.5 + hard stop left odom 0.5-1.8 deg off GT per 180 deg
 min_angular: 0.12                  # MoveToPoint floor (default 0.42); the taper (1.8 x error) ends near 0.13 at the 4 deg tolerance
 angular_accel: 0.5                 # MoveToPoint rad/s^2 ramp on rising |angular| (default 0 = step)
 # Brief #7: the post-detection 180 deg turn leaves wheel odom 0.4-1.3 deg off (sim, any turn rate) = 3-15 mm at the
 # pocket. Scan-match the scene before / after the turn (/scan_filtered, 20 scans averaged per beam) and re-express
-# the dock line (scan_match.TURN_MATCH_PARAMS; ~turn_match/<k> overrides). Live: 0.04-0.34 deg left.
+# the dock line (scan_match.TURN_MATCH_PARAMS; turn_match is a bool, so ~turn_match/<k> overrides cannot be set:
+# use turn_match_scans etc. below). Live: 0.04-0.34 deg left.
+# Wheel odom needs the scan match. With the gyro (use_imu:=true) config/mission_mini_imu.yaml turns it off.
 turn_match: true
+# Task mini-speed-turncheck (tools/mini_sim/turn_scan_replay.py, 48 live half turns, raw scans replayed vs GT):
+# 10 scans match as well as 20 (dock-line error left mean 0.042 / max 0.174 deg vs 0.039 / 0.171), 1 s less per
+# step; 5 scans 0.056 / 0.190. Settle 0.2 s doubled the station max (0.34 deg, robot still rocking): kept 0.5.
+turn_match_scans: 10                # not turn_match/scans: turn_match is a bool
+turn_match_settle: 0.5
+# Station: plain single 180 deg turn, no scan match (wider deposit, +-10 mm more room than the rack pocket).
+turn_match_station: false
+# Task dock-backonly R1: the 180 deg dock turns stop within 1 deg (MoveToPoint default 4 deg left every dock
+# 3.1-3.6 deg off, above pre_align_yaw 2, so the pre-align always drove forward 145-240 mm).
+turn_yaw_tol: 1.0
+# R3: the station turns where it stands, like the rack. The drive onto the measured line + 2nd detection (~13 s) gave a
+# worse start live (13-28 mm vs the rack's 10 mm).
+station_online_drive: false
+# R6: forks rise to the rack entry height during the 180 deg turn (0.45 m from the rack), not after it (up to 6.4 s).
+lift_during_turn: true
 
 # Dock / undock path (docking.DOCK_PATH_DEFAULTS; milestone2_mission + test_dock_reverse).
 # Fork 25 mm in a 35 mm pocket = 5 mm per side, so the lateral limit must stay under 5 mm.
@@ -42,8 +60,37 @@ entry_along: 0.25
 # reverse_line_command (it reproduces the live k 2.5 result: +10 mm -> 6.3 mm at the check, live 6.5): k 8 leaves
 # the tips 5.5 mm off from 15 mm, k 12 3.6 mm, k 16 0.6 mm with 0.7 mm overshoot, k 25 tips overshoot 5 mm.
 lat_gain: 16.0
+# Task dock-lineup (diag: station reverse started up to 30 mm off and swung -4 -> +9.7 deg; at the rack the tips
+# swung to -6.5 mm after the entry check). Tuned in the kinematic sim of tests/test_dock_lineup.py.
+# Pre-align: start > 4 mm / 2 deg off the line -> drive forward along it first (<= 0.30 m; >= 1 m is free in front
+# of every stage pose), so the reverse starts within 2 mm / 1 deg. Sim: 0.006 let a 5.9 mm start through and
+# lat_gain 16 then swung the heading 3.9 deg; 0.004 keeps every start under 2.7 deg (30 mm: +3.6 s forward).
+# Task dock-backonly R2: pre-align only for real lateral error (kinematic sim: a 10 mm start without pre-align keeps
+# the tips <= 2.3 mm after the entry check; 12 mm caused a retry, so 0.010 not the plan 0.012), stop at
+# 4 mm / 1 deg, and drive at most |lateral| / tan(10 deg) + 0.03 m (pre_align_need). Was 0.004 (fired every dock).
+pre_align_tol: 0.010
+pre_align_stop: 0.004
+pre_align_need: 1.0
+pre_align_yaw: 2.0
+pre_align_max: 0.30
+# Task dock-bounded: no forward move in the dock (pre-align, retry pull-out) passes the pre-stage point
+# (standoff + approach = 0.75 m from the dock target); this replaces pre_align_max, and each pull-out line-follows.
+bound_pre_stage: 1.0
+# Forward line-up speed (the reverse stays at dock_speed). Plan value 0.08 coasted up to 20 mm past the stop
+# (live run bd_t2r1: 3 mm past the pre-stage) and never lined up before the limit (kinematic sim: reverse starts
+# up to 6 deg off); 0.05 (= undock_speed) coasted 2-16 mm in 6 missions, max 0.735 m of the 0.75 m limit.
+pre_align_speed: 0.05
+# Reverse tilt clamp 5 deg (default 10): a leftover offset is corrected without a big heading swing.
+dock_max_tilt: 5.0
+# After the entry check (tips at the pocket) nearly hold the locked yaw: tilt atan(1.5 * 4 mm) = 0.3 deg, so a
+# 2-5 mm drive_center offset stays a 2-5 mm tip offset (lat_gain 16 yawed 1-2 deg and flipped the tips to -6 mm).
+lat_gain_inner: 1.5
 undock_speed: 0.05
 undock_tolerance: 0.02
+# R4: undock only 0.24 m out from the dock target (rear footprint radius 0.293 + 0.01 pad - 0.09 face gap + margin),
+# not back to the 0.45 m stage pose. R5: a retry pull-out goes only to entry_along + 0.20 m runway.
+undock_dist: 0.24
+retry_runway: 0.20
 stage_tolerance: 0.02
 entry_lift_speed: 0.02
 fine_lift_speed: 0.02

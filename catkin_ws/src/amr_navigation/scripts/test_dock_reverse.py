@@ -12,7 +12,7 @@ The package is a named entry of config/locations_*.yaml (pallet centre). Runs on
 import math
 import rospy
 from amr_navigation.move_to_point import MoveToPointController
-from amr_navigation.docking import PalletDockingController, compute_dock_target_pose, dock_path_params
+from amr_navigation.docking import PalletDockingController, compute_dock_target_pose, dock_path_params, pre_stage_limit
 from amr_navigation.lift import LiftController
 from amr_navigation.locations import FLOOR_MAX_HEIGHT, find_location
 
@@ -30,6 +30,7 @@ def run_dock_test():
     transit_speed = float(rospy.get_param("~transit_speed", 0.45))
     lift_speed = float(rospy.get_param("~lift_speed", 0.08))
     standoff = float(rospy.get_param("~standoff", 1.2))
+    approach = float(rospy.get_param("~approach", 0.6))  # stage -> pre-stage, as in milestone2_mission
 
     # Pickup level / height configuration (Standardized Option 1: Uniform 20mm Pallet Lift):
     # "bottom" / "1": entry = -0.020m, pick = +0.010m (lifts pallet 20mm from floor; 12mm headroom under beam)
@@ -136,6 +137,13 @@ def run_dock_test():
         fork_tip=dp["fork_tip"],
         k_lat=dp["lat_gain"],
         retry_speed=dp["undock_speed"],
+        max_tilt_deg=dp["dock_max_tilt"],
+        k_lat_inner=dp["lat_gain_inner"],
+        pre_align_tol=dp["pre_align_tol"],
+        pre_align_yaw=dp["pre_align_yaw"],
+        pre_align_max=dp["pre_align_max"],
+        forward_limit=pre_stage_limit(standoff, approach, dp["bound_pre_stage"]),
+        pre_align_speed=dp["pre_align_speed"],
         label="Pallet Insertion"
     )
     if not ok or rospy.is_shutdown():

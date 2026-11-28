@@ -158,6 +158,8 @@ def analyse(ins, rows, pallet, fork_tip=FORK_TIP):
     t1 = halves.get(1, {}).get("t")
     t2 = halves.get(2, {}).get("t")
     t3 = total["t"] if total else t2
+    if t3 is None and ins["locked"]:   # turn_match off (plain turn): the line is locked at the dock start
+        t3 = ins["locked"]["t"]
     corr = total["corr"] if total else sum(h["corr"] for h in halves.values() if h.get("corr") is not None)
     entries = ins["entries"]
     t5 = ins["dock"]["t"]

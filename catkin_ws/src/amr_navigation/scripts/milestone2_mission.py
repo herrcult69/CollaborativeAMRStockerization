@@ -15,6 +15,7 @@ At the rack the robot stops facing the pallet and measures its load face with th
 follows the detected pallet, not the map target (abort if detection fails or disagrees by > 10 cm / 5 deg).
 """
 import math
+import threading
 import actionlib
 import rospy
 import tf2_ros
@@ -23,7 +24,7 @@ from move_base_msgs.msg import MoveBaseAction, MoveBaseGoal
 from sensor_msgs.msg import LaserScan
 from amr_navigation.move_to_point import MoveToPointController
 from amr_navigation.docking import (PalletDockingController, compute_dock_target_pose, compute_prestage_pose,
-                                    dock_path_params, map_pose_to_odom)
+                                    dock_path_params, map_pose_to_odom, pre_stage_limit)
 from amr_navigation.lift import LiftController
 from amr_navigation.locations import FLOOR_MAX_HEIGHT, STACK_MAX_STEP, find_location, pick_unit
 from amr_navigation.pallet_detect import (AGREE_PARAMS, LOAD_FACE_PARAMS, RACK_LEG_PARAMS, STATION_PARAMS,
@@ -113,7 +114,7 @@ def scan_odom_points(tf_buffer, topic, scans):
 
 def match_step(tf_buffer, nav, topic, tm, before, label):
     """Scan after a turn step and match it to `before`: (correction or None, the new points)."""
-    rospy.sleep(0.5)
+    rospy.sleep(float(rospy.get_param("~turn_match_settle", 0.5)))
     after = scan_odom_points(tf_buffer, topic, tm["scans"])
     with nav.lock:
         sample = nav.sample
@@ -133,7 +134,7 @@ def match_step(tf_buffer, nav, topic, tm, before, label):
     return corr, after
 
 
-def turn_matched(nav, tf_buffer, topic, tm, at, goal_yaw, poses, label):
+def turn_matched(nav, tf_buffer, topic, tm, at, goal_yaw, poses, label, yaw_tol=None):
     """
     In-place turn to goal_yaw (deg, odom) at `at` in two halves, scan-matching the scene before / between / after
     them (a 212 deg field shares only two side wedges over 180 deg - none beside a close wall - but ~120 deg over
@@ -149,7 +150,8 @@ def turn_matched(nav, tf_buffer, topic, tm, at, goal_yaw, poses, label):
         return False, poses
     d = (goal_yaw - yaw0 + 180.0) % 360.0 - 180.0
     for k, (target, step_label) in enumerate(((yaw0 + d / 2.0, label + " (turn 1/2)"), (goal_yaw, label + " (turn)"))):
-        ok = nav.navigate_to(gx=at[0], gy=at[1], goal_yaw=target, pos_tolerance=0.08, label=step_label)
+        ok = nav.navigate_to(gx=at[0], gy=at[1], goal_yaw=target, pos_tolerance=0.08, label=step_label,
+                             yaw_tolerance=yaw_tol)
         if not ok or rospy.is_shutdown():
             return False, poses
         corr, pts = match_step(tf_buffer, nav, topic, tm, pts, "%s %d/2" % (label, k + 1))
@@ -312,6 +314,24 @@ def run_mission():
     turn_match = bool(rospy.get_param("~turn_match", False))
     turn_match_topic = str(rospy.get_param("~turn_match_topic", "/scan_filtered"))
     tm = detector_kwargs(rospy.get_param, "~turn_match/", TURN_MATCH_PARAMS)
+    # ~turn_match is a bool, so ~turn_match/scans cannot be set beside it (the param server makes it a dict)
+    tm["scans"] = int(rospy.get_param("~turn_match_scans", tm["scans"]))
+    # False = plain single turn at the station (its pocket-free deposit has more room than the rack)
+    turn_match_station = bool(rospy.get_param("~turn_match_station", True))
+    # Task dock-backonly: yaw tolerance (deg) of the 180 deg dock turns; 0 = MoveToPoint's default (4 deg today)
+    turn_yaw_tol = float(rospy.get_param("~turn_yaw_tol", 0.0))
+    turn_tol = turn_yaw_tol if turn_yaw_tol > 0.0 else None
+    # False = the station turns where it stands, like the rack (no drive onto the measured line, no 2nd detection)
+    station_online_drive = bool(rospy.get_param("~station_online_drive", True))
+    # True = raise the forks to the rack entry height during the 180 deg turn instead of after it
+    lift_during_turn = bool(rospy.get_param("~lift_during_turn", False))
+
+    def undock_target(dock_p, stage_p):
+        """Undock goal: undock_dist (m) out from the dock target along the line, or the stage pose (0, today)."""
+        if dp["undock_dist"] <= 0.0:
+            return stage_p
+        a = math.radians(dock_p[2])
+        return dock_p[0] + dp["undock_dist"] * math.cos(a), dock_p[1] + dp["undock_dist"] * math.sin(a), dock_p[2]
 
     client = actionlib.SimpleActionClient("move_base", MoveBaseAction)
     rospy.loginfo("Waiting for move_base action server...")
@@ -352,6 +372,7 @@ def run_mission():
         dock_o = map_pose_to_odom(target_rack_x, target_rack_y, dock_yaw, *T)
 
         rospy.loginfo("\n>>> [LEG 2] MoveToPoint -> Rack Staging")
+        lift_thread = None
         if use_detection:
             # Stop square to the rack (dock heading + 180, e.g. +90 deg for a 270 deg dock) so the laser
             # looks straight at the load, then turn for the reverse
@@ -371,13 +392,17 @@ def run_mission():
             turn_at = stage_o
             stage_o = (dock_o[0] + rack_standoff * math.cos(line_yaw),
                        dock_o[1] + rack_standoff * math.sin(line_yaw), det[2])
+            if lift_during_turn:   # forks rise to the pocket while the robot turns (0.45 m from the rack)
+                lift_thread = threading.Thread(target=lift.set_height, args=(ENTRY_LIFT_HEIGHT,),
+                                               kwargs=dict(speed=dp["entry_lift_speed"]))
+                lift_thread.start()
             # Turn in place where the robot stands; dock_reverse then line-follows onto the detected axis
             if turn_match:
                 ok, (dock_o, stage_o) = turn_matched(nav, tf_buffer, turn_match_topic, tm, turn_at, det[2],
-                                                     [dock_o, stage_o], "Rack Staging")
+                                                     [dock_o, stage_o], "Rack Staging", yaw_tol=turn_tol)
             else:
                 ok = nav.navigate_to(gx=turn_at[0], gy=turn_at[1], goal_yaw=det[2], pos_tolerance=0.08,
-                                     label="Rack Staging (turn)")
+                                     label="Rack Staging (turn)", yaw_tolerance=turn_tol)
         else:
             ok = nav.navigate_to(gx=stage_o[0], gy=stage_o[1], goal_yaw=stage_o[2], pos_tolerance=dp["stage_tolerance"],
                                  label="Rack Staging")
@@ -386,7 +411,10 @@ def run_mission():
             return
 
         rospy.loginfo("\n>>> [LEG 3] Pick: entry height %.3fm, reverse, lift, extract", ENTRY_LIFT_HEIGHT)
-        lift.set_height(ENTRY_LIFT_HEIGHT, speed=dp["entry_lift_speed"])
+        if lift_thread is not None:
+            lift_thread.join()
+        else:
+            lift.set_height(ENTRY_LIFT_HEIGHT, speed=dp["entry_lift_speed"])
         ok = dock.dock_reverse(
             target_x=dock_o[0],
             target_y=dock_o[1],
@@ -398,6 +426,17 @@ def run_mission():
             fork_tip=dp["fork_tip"],
             k_lat=dp["lat_gain"],
             retry_speed=dp["undock_speed"],
+            max_tilt_deg=dp["dock_max_tilt"],
+            k_lat_inner=dp["lat_gain_inner"],
+            pre_align_tol=dp["pre_align_tol"],
+            pre_align_yaw=dp["pre_align_yaw"],
+            pre_align_max=dp["pre_align_max"],
+            # Never forward past pre_rack: the same rack_standoff + approach that built it
+            forward_limit=pre_stage_limit(rack_standoff, approach, dp["bound_pre_stage"]),
+            pre_align_speed=dp["pre_align_speed"],
+            pre_align_stop=dp["pre_align_stop"],
+            pre_align_need=dp["pre_align_need"] > 0.0,
+            retry_runway=dp["retry_runway"],
             label="Rack Insertion"
         )
         if not ok or rospy.is_shutdown():
@@ -405,9 +444,10 @@ def run_mission():
             return
 
         lift.set_height(PICK_LIFT_HEIGHT, speed=dp["fine_lift_speed"])
+        out_o = undock_target(dock_o, stage_o)
         ok = dock.undock(
-            target_x=stage_o[0],
-            target_y=stage_o[1],
+            target_x=out_o[0],
+            target_y=out_o[1],
             dock_yaw=stage_o[2],
             speed=dp["undock_speed"],
             pos_tolerance=dp["undock_tolerance"],
@@ -460,27 +500,30 @@ def run_mission():
             dk = compute_dock_target_pose(d[0], d[1], d[2], station_dock_offset) + (d[2],)
             return dk, (dk[0] + standoff * math.cos(yaw), dk[1] + standoff * math.sin(yaw), d[2])
 
-        # AMCL is 7-12 cm off here, so the robot stands that far beside the measured line. Drive onto the line
-        # (still facing the station) and measure again from there, instead of turning where it stands.
+        turn_at = stage_o
         dock_o, stage_o = on_line(det)
-        ok = nav.navigate_to(gx=stage_o[0], gy=stage_o[1], goal_yaw=(det[2] + 180.0) % 360.0,
-                             pos_tolerance=0.02, yaw_tolerance=1.0, label="Stocker Staging (on measured line)")
-        if not ok or rospy.is_shutdown():
-            rospy.logwarn("Mission aborted at Stocker Staging.")
-            return
-        det = detect_pallet(tf_buffer, station_o, detect_st, agree, what="STATION")
-        if det is None:
-            nav.stop()
-            rospy.logerr("Mission aborted: station not confirmed by the laser on the measured line.")
-            return
-        dock_o, stage_o = on_line(det)
-        # Turn in place on the line; dock_reverse then follows it, with the rack's 8 mm entry check
-        if turn_match:
-            ok, (dock_o, stage_o) = turn_matched(nav, tf_buffer, turn_match_topic, tm, stage_o, det[2],
-                                                 [dock_o, stage_o], "Stocker Staging")
+        if station_online_drive:
+            # AMCL is 7-12 cm off here, so the robot stands that far beside the measured line. Drive onto the line
+            # (still facing the station) and measure again from there, instead of turning where it stands.
+            ok = nav.navigate_to(gx=stage_o[0], gy=stage_o[1], goal_yaw=(det[2] + 180.0) % 360.0,
+                                 pos_tolerance=0.02, yaw_tolerance=1.0, label="Stocker Staging (on measured line)")
+            if not ok or rospy.is_shutdown():
+                rospy.logwarn("Mission aborted at Stocker Staging.")
+                return
+            det = detect_pallet(tf_buffer, station_o, detect_st, agree, what="STATION")
+            if det is None:
+                nav.stop()
+                rospy.logerr("Mission aborted: station not confirmed by the laser on the measured line.")
+                return
+            dock_o, stage_o = on_line(det)
+            turn_at = stage_o
+        # Turn in place (on the line, or where it stands as at the rack); dock_reverse then follows the line
+        if turn_match and turn_match_station:
+            ok, (dock_o, stage_o) = turn_matched(nav, tf_buffer, turn_match_topic, tm, turn_at, det[2],
+                                                 [dock_o, stage_o], "Stocker Staging", yaw_tol=turn_tol)
         else:
-            ok = nav.navigate_to(gx=stage_o[0], gy=stage_o[1], goal_yaw=det[2], pos_tolerance=0.08,
-                                 label="Stocker Staging (turn)")
+            ok = nav.navigate_to(gx=turn_at[0], gy=turn_at[1], goal_yaw=det[2], pos_tolerance=0.08,
+                                 label="Stocker Staging (turn)", yaw_tolerance=turn_tol)
     else:
         ok = nav.navigate_to(gx=stage_o[0], gy=stage_o[1], goal_yaw=stage_o[2], pos_tolerance=dp["stage_tolerance"],
                              label="Stocker Staging")
@@ -505,6 +548,17 @@ def run_mission():
         fork_tip=dp["fork_tip"],
         k_lat=dp["lat_gain"],
         retry_speed=dp["undock_speed"],
+        max_tilt_deg=dp["dock_max_tilt"],
+        k_lat_inner=dp["lat_gain_inner"],
+        pre_align_tol=dp["pre_align_tol"],
+        pre_align_yaw=dp["pre_align_yaw"],
+        pre_align_max=dp["pre_align_max"],
+        # Never forward past pre_station: the same standoff + approach that built it
+        forward_limit=pre_stage_limit(standoff, approach, dp["bound_pre_stage"]),
+        pre_align_speed=dp["pre_align_speed"],
+        pre_align_stop=dp["pre_align_stop"],
+        pre_align_need=dp["pre_align_need"] > 0.0,
+        retry_runway=dp["retry_runway"],
         label="Station Reverse Docking"
     )
     if not ok or rospy.is_shutdown():
@@ -514,9 +568,10 @@ def run_mission():
     lift.set_height(DEPOSIT_LIFT_HEIGHT, speed=dp["fine_lift_speed"])
     rospy.sleep(0.5)  # let PhysX contact settle
 
+    out_o = undock_target(dock_o, stage_o)
     ok = dock.undock(
-        target_x=stage_o[0],
-        target_y=stage_o[1],
+        target_x=out_o[0],
+        target_y=out_o[1],
         dock_yaw=stage_o[2],
         speed=dp["undock_speed"],
         pos_tolerance=dp["undock_tolerance"],

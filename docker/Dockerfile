@@ -37,6 +37,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ros-noetic-rosserial-client \
     ros-noetic-laser-filters \
     ros-noetic-teleop-twist-keyboard \
+    ros-noetic-robot-localization \
     nano \
     net-tools \
     iputils-ping \

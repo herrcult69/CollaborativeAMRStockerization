@@ -1,0 +1,15 @@
+<launch>
+  <!-- XStack Mini gyro + wheel-odometry EKF (task mini-speed-imu B4; config/ekf_mini.yaml). Started by
+       mini_bringup.launch / warehouse_autonav.launch robot_profile:=mini with use_imu:=true only.
+       in  /wheel_odom, /imu      out /odom, TF odom -> drive_center (Unity: odomTopic /wheel_odom, publishTf false) -->
+  <arg name="publish_imu_mount" default="true" doc="static drive_center -> imu_link; false when robot_state_publisher runs the URDF" />
+
+  <node pkg="robot_localization" type="ekf_localization_node" name="ekf_mini" output="screen">
+    <rosparam command="load" file="$(find amr_navigation)/config/ekf_mini.yaml" />
+    <remap from="odometry/filtered" to="/odom" />
+  </node>
+
+  <!-- Same mount as xstack_mini.urdf imu_joint (zero offset: Unity reports the drive_centre body's axes) -->
+  <node if="$(arg publish_imu_mount)" pkg="tf2_ros" type="static_transform_publisher" name="imu_mount_tf"
+        args="0 0 0 0 0 0 1 drive_center imu_link" />
+</launch>

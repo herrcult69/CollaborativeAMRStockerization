@@ -131,6 +131,45 @@ class IcpTurnTests(unittest.TestCase):
         with open(os.path.join(here, "..", "config", "mission_mini.yaml")) as f:
             self.assertIs(yaml.safe_load(f)["turn_match"], True)
 
+    def test_turncheck_params_default_to_today(self):
+        """Task mini-speed-turncheck: settle 0.5 s, 20 scans and the station match stay the defaults (xstack /
+        legacy); only config/mission_mini.yaml changes them."""
+        here = os.path.dirname(__file__)
+        with open(os.path.join(here, "..", "scripts", "milestone2_mission.py")) as f:
+            src = f.read()
+        self.assertEqual(TURN_MATCH_PARAMS["scans"], 20)
+        self.assertIn('rospy.get_param("~turn_match_settle", 0.5)', src)
+        self.assertIn('rospy.get_param("~turn_match_scans", tm["scans"])', src)
+        self.assertIn('rospy.get_param("~turn_match_station", True)', src)
+        self.assertIn("if turn_match and turn_match_station:", src)
+        self.assertNotIn("rospy.sleep(0.5)\n    after = scan_odom_points", src)
+        import yaml
+        with open(os.path.join(here, "..", "config", "mission_mini.yaml")) as f:
+            cfg = yaml.safe_load(f)
+        self.assertEqual((cfg["turn_match_scans"], cfg["turn_match_settle"], cfg["turn_match_station"]),
+                         (10, 0.5, False))
+        self.assertIsInstance(cfg["turn_match"], bool)  # a bool: no turn_match/<k> key beside it
+
+    def test_two_halves_chain_10_scans(self):
+        """The mini's 10 averaged scans (sqrt 2 more noise per beam) still recover both halves' error."""
+        robot = (1.9, 0.36)
+        sigma = 0.01 / math.sqrt(10)
+        for seed in (5, 6, 7):
+            with self.subTest(seed=seed):
+                rng = random.Random(seed)
+                drift, total = 0.0, (0.0, 0.0, 0.0)
+                prev = ray_room(robot[0], robot[1], 0.0, rng, sigma)
+                for heading, e in ((math.pi / 2, math.radians(0.7)), (math.pi, math.radians(-1.0))):
+                    drift += e
+                    seen = ray_room(robot[0], robot[1], heading, rng, sigma)
+                    odom = transform_points(transform_points(seen, -robot[0], -robot[1], 0.0),
+                                            robot[0], robot[1], drift)
+                    t, n, rms, why = turn_correction(prev, odom, robot, **dict(TURN_MATCH_PARAMS, scans=10))
+                    self.assertIsNotNone(t, why)
+                    total = compose(total, t)
+                    prev = odom
+                self.assertAlmostEqual(math.degrees(total[2]), -math.degrees(drift), delta=0.2)
+
     def test_too_few_pairs(self):
         t, n, rms = icp_2d([(0.0, 0.0)] * 5, [(5.0, 5.0)] * 5, min_pairs=3)
         self.assertIsNone(t)

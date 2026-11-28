@@ -1,0 +1,45 @@
+# XStack Mini gyro + wheel-odometry fusion (robot_localization ekf_localization_node; launch/ekf_mini.launch,
+# use_imu:=true only). Task mini-speed-imu B3. The EKF output is remapped to /odom and it owns odom -> drive_center,
+# so docking.py / move_to_point.py / AMCL keep reading /odom and TF unchanged. Unity then publishes the wheels on
+# /wheel_odom with publishTf false (PlanarOdometryPublisher U2): exactly one odom -> drive_center publisher.
+
+frequency: 50                 # = Unity's wheel odom rate; the dock controller reads /odom at this rate
+sensor_timeout: 0.1           # predict on, without a measurement for 5 cycles
+two_d_mode: true              # flat floor: z, roll, pitch and their rates are held at 0
+transform_time_offset: 0.0
+transform_timeout: 0.0
+print_diagnostics: true
+publish_tf: true              # the EKF replaces Unity as the odom -> drive_center publisher
+publish_acceleration: false
+
+map_frame: map                # AMCL owns map -> odom; the EKF never publishes it
+odom_frame: odom
+base_link_frame: drive_center # the mini's navigation root (xstack_mini.urdf, laser_tf.launch)
+world_frame: odom             # continuous local odometry, no absolute fixes
+
+# Wheels: forward speed, plus the 0 lateral speed of a differential drive (keeps vy from wandering; standard for
+# diff drives). NOT their yaw rate: Unity's /wheel_odom has zero covariance, which the EKF floors to ~1e-9, so a
+# fused wheel vyaw would outweigh the gyro completely. Enable it once the wheels publish a real covariance.
+# [x, y, z, roll, pitch, yaw, vx, vy, vz, vroll, vpitch, vyaw, ax, ay, az]
+odom0: /wheel_odom
+odom0_config: [false, false, false,
+               false, false, false,
+               true,  true,  false,
+               false, false, false,
+               false, false, false]
+odom0_differential: false     # velocities only: nothing to difference
+odom0_relative: false
+odom0_queue_size: 10
+
+# Gyro: yaw rate only. No orientation (Unity sends orientation_covariance[0] = -1: none; no magnetometer indoors)
+# and no acceleration (Unity's is a finite difference of the physics velocity, spiky on contacts).
+imu0: /imu
+imu0_config: [false, false, false,
+              false, false, false,
+              false, false, false,
+              false, false, true,
+              false, false, false]
+imu0_differential: false
+imu0_relative: false
+imu0_queue_size: 20           # 100 Hz in, 50 Hz filter
+imu0_remove_gravitational_acceleration: false   # accelerations are not fused

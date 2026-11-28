@@ -110,6 +110,15 @@
     <origin xyz="0.050 0 0" rpy="0 0 0"/>
   </joint>
 
+  <!-- IMU (gyro for the EKF, config/ekf_mini.yaml): Unity's ImuPublisher reports the drive_centre body's own axes,
+       so imu_link sits on drive_center with zero offset / rotation. Measure the real board's mount later. -->
+  <link name="imu_link"/>
+  <joint name="imu_joint" type="fixed">
+    <parent link="drive_center"/>
+    <child link="imu_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+
   <!-- ============================================== -->
   <!-- SIDE PANELS: kept for the same link tree as xstack_amr. -->
   <!-- Thin visual-only strips on the body sides (future printed shell). -->

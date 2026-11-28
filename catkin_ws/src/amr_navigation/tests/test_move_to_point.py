@@ -129,6 +129,7 @@ class AngularRampTests(unittest.TestCase):
             mini = yaml.safe_load(f)
         c = self.build(mini)
         self.assertLessEqual(c.max_angular, 0.35)       # Unity #6: <= 0.35 rad/s keeps a 180 deg turn < 0.4 deg
+        # (the gyro EKF run raises it to 0.5 in config/mission_mini_imu.yaml: tests/test_ekf_mini.py)
         self.assertLess(c.min_angular, c.max_angular)   # else the floor overrides the limit
         self.assertGreater(c.angular_accel, 0.0)
         # simulate a 180 deg in-place turn at 20 Hz: ramped start, tapered finish, arrives

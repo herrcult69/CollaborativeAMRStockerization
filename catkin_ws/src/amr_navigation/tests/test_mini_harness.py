@@ -42,7 +42,9 @@ class DockPathParams(unittest.TestCase):
         self.assertEqual(DOCK_PATH_DEFAULTS, dict(
             dock_pos_tolerance=0.04, entry_lat_tol=0.008, entry_along=0.50, fork_tip=0.54, undock_speed=0.10,
             undock_tolerance=0.05, stage_tolerance=0.05, entry_lift_speed=0.06, fine_lift_speed=0.04,
-            handover_radius=0.50, lat_gain=2.5))
+            handover_radius=0.50, lat_gain=2.5, pre_align_tol=0.0, pre_align_yaw=2.0, pre_align_max=0.30,
+            dock_max_tilt=10.0, lat_gain_inner=-1.0, pre_align_speed=-1.0, bound_pre_stage=0.0,
+            pre_align_stop=-1.0, pre_align_need=0.0, undock_dist=0.0, retry_runway=0.0))
         sig = inspect.signature(PalletDockingController.dock_reverse).parameters
         self.assertEqual(sig["entry_along"].default, DOCK_PATH_DEFAULTS["entry_along"])
         self.assertEqual(sig["fork_tip"].default, DOCK_PATH_DEFAULTS["fork_tip"])
@@ -160,9 +162,12 @@ class DockPathParams(unittest.TestCase):
         self.assertEqual(mini["/milestone2_mission/max_angular"].value, 0.3)
         self.assertEqual(mini["/milestone2_mission/angular_accel"].value, 0.5)
         self.assertIs(mini["/milestone2_mission/turn_match"].value, True)
+        self.assertEqual(mini["/milestone2_mission/turn_match_scans"].value, 10)
+        self.assertIs(mini["/milestone2_mission/turn_match_station"].value, False)
         x = load("warehouse_autonav.launch", "xstack", extra)
         for key in list(DOCK_PATH_DEFAULTS) + ["lift_max", "lift_min", "max_angular", "min_angular", "angular_accel",
-                                                    "turn_match"]:
+                                                    "turn_match", "turn_match_scans", "turn_match_settle",
+                                                    "turn_match_station"]:
             self.assertNotIn("/milestone2_mission/" + key, x)
 
 

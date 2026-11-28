@@ -47,6 +47,7 @@ def main():
     ap.add_argument("--min-angular", type=float)
     ap.add_argument("--angular-accel", type=float)
     ap.add_argument("--settle", type=float, default=1.5, help="sim seconds to wait before/after each turn")
+    ap.add_argument("--yaw-tol", type=float, help="turn yaw tolerance (deg), as the mission's ~turn_yaw_tol; default MoveToPoint's 4")
     ap.add_argument("--amcl", action="store_true", help="also report the AMCL map->odom yaw change")
     ap.add_argument("--amcl-settle", type=float, default=2.0, help="extra sim seconds before the AMCL read")
     ap.add_argument("--icp", action="store_true", help="also run the scan-match turn correction")
@@ -101,7 +102,7 @@ def main():
         o0, g0 = odom.snap(), gt.snap()
         t0 = rospy.get_time()
         ok = nav.navigate_to(x, y, goal_yaw=math.degrees(yaw) + turn, pos_tolerance=0.08,
-                             label="turn %+.0f" % turn)
+                             label="turn %+.0f" % turn, yaw_tolerance=args.yaw_tol)
         dur = rospy.get_time() - t0
         rospy.sleep(args.settle)
         o1, g1 = odom.snap(), gt.snap()

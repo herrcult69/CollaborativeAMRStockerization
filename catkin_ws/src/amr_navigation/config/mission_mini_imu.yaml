@@ -1,0 +1,12 @@
+# XStack Mini with the gyro EKF (task mini-speed-imu): loaded AFTER config/mission_mini.yaml, only for
+# robot_profile:=mini AND use_imu:=true (player -imu 1 -wheelOdom 1; real robot: a working /imu). Overrides only.
+
+# The gyro keeps a single 180 deg turn 0.17 mean / 0.34 max deg off GT (calibrated preset, 10 turns; wheels alone
+# 0.92 / 1.32), so the scan stop after the turn is not needed. 6 missions: 0/6 rack contacts, 192.6 s.
+turn_match: false
+# 0.3 rad/s was a wheel-odom limit. With the gyro, 0.5: 10 x 180 deg 0.17 mean / 0.30 max deg off, 9.0 s per turn
+# (0.3: 14.6 s); 3 missions 0 rack contacts, 176.8 s.
+max_angular: 0.5
+# Task dock-backonly R6: faster turn ramp in gyro mode (0.5 in mission_mini.yaml). 10 x 180 deg with 1 deg yaw tol:
+# 0.218 mean / 0.302 max deg off GT, 9.73 s per turn (accel 0.5: 0.225 / 0.311, 10.0 s).
+angular_accel: 1.0
