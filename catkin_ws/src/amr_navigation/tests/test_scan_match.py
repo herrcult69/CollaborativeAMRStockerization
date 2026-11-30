@@ -10,8 +10,9 @@ _pkg_src = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
 if os.path.isdir(_pkg_src) and _pkg_src not in sys.path:
     sys.path.insert(0, _pkg_src)
 
-from amr_navigation.scan_match import (TURN_MATCH_PARAMS, apply_to_pose, average_ranges, compose, icp_2d, invert,
-                                      transform_points, turn_correction)
+from amr_navigation.scan_match import (MAP_ICP_PARAMS, TURN_MATCH_PARAMS, apply_to_pose, average_ranges, compose,
+                                      icp_2d, invert, map_correction, occupancy_face_points, transform_points,
+                                      turn_correction)
 
 
 def ray_room(px, py, yaw, rng, sigma, fov_deg=212.0, n=455, walls=None):
@@ -173,6 +174,96 @@ class IcpTurnTests(unittest.TestCase):
     def test_too_few_pairs(self):
         t, n, rms = icp_2d([(0.0, 0.0)] * 5, [(5.0, 5.0)] * 5, min_pairs=3)
         self.assertIsNone(t)
+
+
+BOXES = [(-0.55, -0.50, -1.15, 1.15), (3.30, 3.35, -1.15, 1.15), (-0.55, 3.35, -1.15, -1.10), (-0.55, 3.35, 1.10, 1.15),
+         (1.20, 1.40, -0.60, -0.30), (2.00, 2.60, 0.80, 0.90), (0.15, 0.45, 0.90, 1.10)]   # solids, on the 25 mm grid
+
+
+def box_grid(res=0.025, origin=(-1.0, -1.5), width=200, height=120):
+    data = [0] * (width * height)
+    for j in range(height):
+        for i in range(width):
+            x, y = origin[0] + (i + 0.5) * res, origin[1] + (j + 0.5) * res
+            if any(x0 < x < x1 and y0 < y < y1 for x0, x1, y0, y1 in BOXES):
+                data[j * width + i] = 100
+    return data, width, height, res, origin
+
+
+def box_segments():
+    segs = []
+    for x0, x1, y0, y1 in BOXES:
+        segs += [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))]
+    return segs
+
+
+class MapIcpTests(unittest.TestCase):
+    """Task station-lineup 2b fallback B: scan-to-map ICP of the AMCL map->odom snapshot."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.grid = box_grid()
+
+    def faces(self, center, radius=2.5):
+        data, w, h, res, origin = self.grid
+        return occupancy_face_points(data, w, h, res, origin, center, radius)
+
+    def test_face_points_sit_on_the_surface(self):
+        data = [0] * 9
+        data[4] = 100
+        pts = sorted(occupancy_face_points(data, 3, 3, 0.1, (0.0, 0.0), (0.15, 0.15), 1.0))
+        want = sorted([(0.20, 0.15), (0.15, 0.20), (0.10, 0.15), (0.15, 0.10)])
+        for p, q in zip(pts, want):
+            self.assertAlmostEqual(p[0], q[0])
+            self.assertAlmostEqual(p[1], q[1])
+        self.assertEqual(len(pts), 4)
+        for x, y in self.faces((0.3, 0.6)):     # every face point is on a box edge
+            self.assertTrue(any(min(abs(x - a) for a in (x0, x1)) < 1e-9 or min(abs(y - b) for b in (y0, y1)) < 1e-9
+                                for x0, x1, y0, y1 in BOXES), (x, y))
+
+    def test_corrects_an_amcl_offset(self):
+        """Station pre-stage (faces the station, as the mission uses it): AMCL 3-9 cm / up to 1.5 deg off -> corrected
+        odom<-map within 3 mm / 0.1 deg."""
+        rng = random.Random(4)
+        t_true = (0.40, -0.20, math.radians(5.0))
+        for (px, py, yaw), err in (((0.30, 0.45, 90.0), (0.03, -0.02, 0.8)), ((0.32, 0.42, 92.0), (-0.06, 0.07, -1.5)),
+                                   ((0.80, 0.10, 30.0), (0.09, 0.0, 0.0))):
+            seen = ray_room(px, py, math.radians(yaw), rng, 0.003, walls=box_segments())
+            odom_pts = transform_points(seen, *t_true)
+            t_bel = compose(t_true, (err[0], err[1], math.radians(err[2])))
+            p = dict(MAP_ICP_PARAMS)
+            p.pop("scans"), p.pop("radius")
+            fixed, corr, n, rms, why = map_correction(odom_pts, t_bel, self.faces((px, py)), **p)
+            self.assertIsNotNone(corr, why)
+            self.assertLess(math.hypot(fixed[0] - t_true[0], fixed[1] - t_true[1]), 0.003, (px, py, err, fixed))
+            self.assertLess(abs(math.degrees(fixed[2] - t_true[2])), 0.1, (px, py, err))
+            self.assertLess(rms, 0.005)
+
+    def test_not_trusted_keeps_the_snapshot(self):
+        rng = random.Random(5)
+        t_true = (0.0, 0.0, 0.0)
+        seen = ray_room(0.30, 0.45, math.radians(90.0), rng, 0.003, walls=box_segments())
+        p = dict(MAP_ICP_PARAMS)
+        p.pop("scans"), p.pop("radius")
+        t_bel = (0.35, 0.0, 0.0)                 # far beyond max_dist / max_corr
+        fixed, corr, n, rms, why = map_correction(seen, t_bel, self.faces((0.30, 0.45)), **p)
+        self.assertIsNone(corr)
+        self.assertEqual(fixed, t_bel)
+        self.assertTrue(why)
+        fixed, corr, n, rms, why = map_correction(seen[:10], t_true, self.faces((0.30, 0.45)), **p)
+        self.assertIsNone(corr)
+        self.assertIn("too few", why)
+
+    def test_param_default_off_mini_on(self):
+        nav = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        with open(os.path.join(nav, "scripts", "milestone2_mission.py")) as f:
+            src = f.read()
+        self.assertIn('rospy.get_param("~station_map_icp", False)', src)
+        self.assertIn("    if station_map_icp:\n        T = map_icp_snapshot(", src)
+        import yaml
+        with open(os.path.join(nav, "config", "mission_mini.yaml")) as f:
+            mini = yaml.safe_load(f)
+        self.assertIs(mini["station_map_icp"], True)
 
 
 if __name__ == "__main__":

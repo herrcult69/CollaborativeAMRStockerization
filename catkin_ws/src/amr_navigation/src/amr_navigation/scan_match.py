@@ -205,3 +205,65 @@ def icp_2d(src, dst, guess=(0.0, 0.0, 0.0), max_dist=0.10, final_dist=0.03, iter
         return None, len(pairs), None
     res = [(n[0] * (q[0] - p[0]) + n[1] * (q[1] - p[1])) ** 2 for q, p, n in pairs]
     return t, len(pairs), math.sqrt(sum(res) / len(res))
+
+
+# Task station-lineup 2b fallback B: scan-to-map ICP of the AMCL map->odom snapshot (mini: ~station_map_icp).
+# max_corr / max_corr_deg: a bigger correction is not trusted (AMCL around the station is 1-11 cm off, 2a).
+# scans: averaged per beam while standing; radius: map surface points used around the robot (m).
+MAP_ICP_PARAMS = dict(scans=20, radius=2.5, max_dist=0.10, final_dist=0.03, iters=30, min_pairs=60, max_rms=0.015,
+                      normal_radius=0.06, max_corr=0.15, max_corr_deg=3.0)
+
+
+def occupancy_face_points(data, width, height, resolution, origin, center, radius, occupied=65):
+    """Map-frame points on the faces of occupied cells (nav_msgs/OccupancyGrid row-major data, origin (x, y), no
+    origin yaw) within radius of center: one point per occupied cell side that borders a free cell (0 <= v < occupied),
+    at the side's middle. Cell centres would sit half a cell (12.5 mm at 0.025 m) behind the surface the laser sees."""
+    ox, oy = origin
+    cx, cy = center
+    i0 = max(0, int((cx - radius - ox) / resolution) - 1)
+    i1 = min(width - 1, int((cx + radius - ox) / resolution) + 1)
+    j0 = max(0, int((cy - radius - oy) / resolution) - 1)
+    j1 = min(height - 1, int((cy + radius - oy) / resolution) + 1)
+    h = 0.5 * resolution
+
+    def free(i, j):
+        if not (0 <= i < width and 0 <= j < height):
+            return False
+        v = data[j * width + i]
+        return 0 <= v < occupied
+
+    out = []
+    for j in range(j0, j1 + 1):
+        for i in range(i0, i1 + 1):
+            if data[j * width + i] < occupied:
+                continue
+            x, y = ox + (i + 0.5) * resolution, oy + (j + 0.5) * resolution
+            if math.hypot(x - cx, y - cy) > radius:
+                continue
+            for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                if free(i + di, j + dj):
+                    out.append((x + di * h, y + dj * h))
+    return out
+
+
+def map_correction(odom_pts, odom_from_map, faces, max_dist=0.10, final_dist=0.03, iters=30,
+                   min_pairs=60, max_rms=0.015, normal_radius=0.06, max_corr=0.15, max_corr_deg=3.0):
+    """
+    Correct a frozen odom<-map transform (dx, dy, dth: map point -> odom, as map_pose_to_odom uses) with one ICP of
+    the scan (odom points, robot standing) onto map surface points (occupancy_face_points).
+    :return: (corrected odom<-map, correction in map (dx, dy, dth) or None, n_pairs, rms, why) - the input
+             transform unchanged with why when the match is not trusted.
+    """
+    to_map = invert(odom_from_map)
+    src = transform_points(odom_pts, *to_map)
+    t, n, rms = icp_2d(src, faces, max_dist=max_dist, final_dist=final_dist, iters=int(iters),
+                       min_pairs=int(min_pairs), normal_radius=normal_radius)
+    if t is None:
+        return odom_from_map, None, n, rms, "too few matched points (%d)" % n
+    if rms > max_rms:
+        return odom_from_map, None, n, rms, "match rms %.1f mm > %.1f mm" % (rms * 1000.0, max_rms * 1000.0)
+    if math.hypot(t[0], t[1]) > max_corr or abs(math.degrees(t[2])) > max_corr_deg:
+        return odom_from_map, None, n, rms, "correction %.0f mm / %.2f deg too big" % (
+            1000.0 * math.hypot(t[0], t[1]), math.degrees(t[2]))
+    # true map point = t(to_map(odom point)) -> corrected odom<-map = inverse of that
+    return invert(compose(t, to_map)), t, n, rms, ""

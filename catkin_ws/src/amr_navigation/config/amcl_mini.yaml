@@ -7,6 +7,12 @@
 #    (one 0.25 m rack bay) at Rack A and never recovered. The tier-1 load boxes are in the scan but not in the
 #    map, and the posts repeat every 0.25 m, so an over-confident model "explains" the loads by sliding a bay.
 #  - These middle values: see plans/mini-sim/results.md (Test 4).
+# Task station-lineup 2b tried tighter models (AMCL floats 9-106 mm around the station, few features pin x there):
+#  - sigma 0.03, z_hit/z_rand 0.95/0.05, max_dist 0.3, 180 beams, update 0.02 m / 0.05 rad: lost the robot after the
+#    first 180 deg turn (0.2 m, later metres); sweep mean 129 / max 368 mm.
+#  - sigma 0.05, z 0.9/0.1, max_dist 0.3, 120 beams, update 0.02 m / 0.1 rad: station spots still 14-163 mm, sweep
+#    mean 27 / max 73 mm = no gain over these values. Kept these; the station gets a map ICP fix instead
+#    (milestone2_mission ~station_map_icp).
 laser_sigma_hit: 0.08              # C1 ~1-2 cm noise + 0.025 m map cells + unmapped loads (default 0.2)
 laser_likelihood_max_dist: 0.5     # walls / posts are never far in the arena (default 2.0)
 laser_z_hit: 0.8                   # robust to the unmapped pallets / loads and the walker

@@ -435,5 +435,65 @@ class DockBackonly(unittest.TestCase):
             self.assertGreaterEqual(fwd_max, limit_along - 0.01, runway)
 
 
+class StationLineup(unittest.TestCase):
+    """Task station-lineup P1: the station dock gets its own pre_align_tol / entry_lat_tol; the rack keeps the shared."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = cfg("mission_mini.yaml")
+        cls.src = (NAV / "scripts" / "milestone2_mission.py").read_text()
+
+    def station_kw(self, **over):
+        m = self.m
+        k = bounded_kwargs(m, pre_align_stop=m["pre_align_stop"], pre_align_need=m["pre_align_need"] > 0.0,
+                           retry_runway=m["retry_runway"], pre_align_tol=m["station_pre_align_tol"],
+                           entry_lat_tol=m["station_entry_lat_tol"])
+        k.update(over)
+        return k
+
+    def test_defaults_are_today(self):
+        self.assertEqual((DOCK_PATH_DEFAULTS["station_pre_align_tol"], DOCK_PATH_DEFAULTS["station_entry_lat_tol"]),
+                         (-1.0, -1.0))
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("m2", str(NAV / "scripts" / "milestone2_mission.py"))
+        m2 = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m2)
+        dp = dict(DOCK_PATH_DEFAULTS, pre_align_tol=0.01, entry_lat_tol=0.004)
+        self.assertEqual(m2.station_or_shared(dp, "pre_align_tol"), 0.01)
+        self.assertEqual(m2.station_or_shared(dp, "entry_lat_tol"), 0.004)
+        dp.update(station_pre_align_tol=0.04, station_entry_lat_tol=0.0)
+        self.assertEqual(m2.station_or_shared(dp, "pre_align_tol"), 0.04)
+        self.assertEqual(m2.station_or_shared(dp, "entry_lat_tol"), 0.0)
+
+    def test_mini_values(self):
+        self.assertEqual((self.m["station_pre_align_tol"], self.m["station_entry_lat_tol"]), (0.040, 0.030))
+        self.assertEqual((self.m["pre_align_tol"], self.m["entry_lat_tol"]), (0.010, 0.004))   # rack: unchanged
+
+    def test_station_call_uses_station_values_rack_the_shared(self):
+        calls = self.src.split("dock.dock_reverse(")[1:]
+        self.assertEqual(len(calls), 2)
+        rack_call, station_call = (c[:c.index("label=")] for c in calls)
+        self.assertIn('pre_align_tol=dp["pre_align_tol"]', rack_call)
+        self.assertIn('entry_lat_tol=dp["entry_lat_tol"]', rack_call)
+        self.assertNotIn("station_or_shared", rack_call)
+        self.assertIn('pre_align_tol=station_or_shared(dp, "pre_align_tol")', station_call)
+        self.assertIn('entry_lat_tol=station_or_shared(dp, "entry_lat_tol") if use_station_detection else None',
+                      station_call)
+
+    def test_station_40mm_off_reverses_without_pre_align(self):
+        """Station start up to 40 mm (AMCL offset) off, 1.5 deg: no forward move, entry check passes first time,
+        docked <= 20 mm off the line (station room +-50 mm)."""
+        for lat0, yaw0 in ((0.040, 1.5), (0.040, -1.5), (-0.040, 0.0), (-0.035, -1.0), (0.025, 0.5)):
+            p = Plant(self.m["standoff"], lat0, yaw0)
+            ok = p.run(**self.station_kw())
+            self.assertTrue(ok, (lat0, p.logs[-1]))
+            self.assertFalse(any("PRE-ALIGN" in s for _, s in p.logs), lat0)
+            self.assertFalse(any("Entry check failed" in s for _, s in p.logs), lat0)
+            self.assertFalse([r for r in p.trace if r[5] > 0.0], lat0)
+            entry = [r for r in p.trace if r[1] <= self.m["entry_along"]][0]
+            self.assertLessEqual(abs(entry[2]), self.m["station_entry_lat_tol"], (lat0, entry[2]))
+            self.assertLessEqual(abs(p.y), 0.020, (lat0, p.y))
+
+
 if __name__ == "__main__":
     unittest.main()

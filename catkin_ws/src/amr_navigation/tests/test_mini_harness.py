@@ -44,7 +44,8 @@ class DockPathParams(unittest.TestCase):
             undock_tolerance=0.05, stage_tolerance=0.05, entry_lift_speed=0.06, fine_lift_speed=0.04,
             handover_radius=0.50, lat_gain=2.5, pre_align_tol=0.0, pre_align_yaw=2.0, pre_align_max=0.30,
             dock_max_tilt=10.0, lat_gain_inner=-1.0, pre_align_speed=-1.0, bound_pre_stage=0.0,
-            pre_align_stop=-1.0, pre_align_need=0.0, undock_dist=0.0, retry_runway=0.0))
+            pre_align_stop=-1.0, pre_align_need=0.0, undock_dist=0.0, retry_runway=0.0,
+            station_pre_align_tol=-1.0, station_entry_lat_tol=-1.0))
         sig = inspect.signature(PalletDockingController.dock_reverse).parameters
         self.assertEqual(sig["entry_along"].default, DOCK_PATH_DEFAULTS["entry_along"])
         self.assertEqual(sig["fork_tip"].default, DOCK_PATH_DEFAULTS["fork_tip"])

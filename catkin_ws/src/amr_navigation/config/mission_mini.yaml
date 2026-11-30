@@ -91,6 +91,18 @@ undock_tolerance: 0.02
 # not back to the 0.45 m stage pose. R5: a retry pull-out goes only to entry_along + 0.20 m runway.
 undock_dist: 0.24
 retry_runway: 0.20
+# Task station-lineup P1: the station dock gets its own looser limits (rack keeps 0.010 / 0.004). Station room is
+# about +-50 mm (0.20 m pallet on a 0.30 m station), but AMCL is ~3 cm off there, so with the rack values every
+# station dock pre-aligned 164-285 mm forward (dock-backonly). Starts <= 40 mm off now reverse straight in.
+# Entry limit 0.030, not the plan 0.015: with dock_max_tilt 5 deg the 0.20 m before the entry check fixes only
+# ~17 mm, so a 40 mm start reaches the check ~25 mm off (kinematic sim, 30 starts +-20..45 mm / +-1.5 deg:
+# 0.015 -> 19 entry fails + retry pull-outs, mean 201 mm forward; 0.030 -> 0 fails, final lateral <= 16 mm).
+station_pre_align_tol: 0.040
+station_entry_lat_tol: 0.030
+# Task station-lineup 2b fallback B: AMCL floats 1-11 cm around the station (2a; tighter AMCL models lost the robot
+# or did not help), so the station pre-stage map->odom snapshot is corrected by one scan-to-map ICP (20 scans on
+# the map's surface points; scan at GT fits the map at ~2 mm). Not trusted > 0.15 m / 3 deg or rms > 15 mm.
+station_map_icp: true
 stage_tolerance: 0.02
 entry_lift_speed: 0.02
 fine_lift_speed: 0.02

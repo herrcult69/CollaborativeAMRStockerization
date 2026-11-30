@@ -92,6 +92,8 @@ DOCK_PATH_DEFAULTS = dict(
     pre_align_need=0.0,        # 1 = cap the pre-align travel at the need: |lateral| / tan(PRE_ALIGN_TILT) + margin
     undock_dist=0.0,           # undock this far (m) from the dock target along the line; 0 = back to the stage pose
     retry_runway=0.0,          # bounded retry pull-out goes only to along entry_along + this (m); 0 = to the reverse start
+    station_pre_align_tol=-1.0,  # station dock only: pre_align_tol for it; < 0 = the shared pre_align_tol
+    station_entry_lat_tol=-1.0,  # station dock only: entry_lat_tol for it; < 0 = the shared entry_lat_tol
 )
 
 PRE_ALIGN_TILT = math.radians(10.0)   # tilt clamp of the forward pre-align (not inside the pallet, so no fork limit)

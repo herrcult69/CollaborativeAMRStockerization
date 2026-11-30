@@ -21,6 +21,7 @@ import rospy
 import tf2_ros
 from actionlib_msgs.msg import GoalStatus
 from move_base_msgs.msg import MoveBaseAction, MoveBaseGoal
+from nav_msgs.msg import OccupancyGrid
 from sensor_msgs.msg import LaserScan
 from amr_navigation.move_to_point import MoveToPointController
 from amr_navigation.docking import (PalletDockingController, compute_dock_target_pose, compute_prestage_pose,
@@ -30,7 +31,8 @@ from amr_navigation.locations import FLOOR_MAX_HEIGHT, STACK_MAX_STEP, find_loca
 from amr_navigation.pallet_detect import (AGREE_PARAMS, LOAD_FACE_PARAMS, RACK_LEG_PARAMS, STATION_PARAMS,
                                          aggregate_detections, detect_load_face, detect_rack_legs, detect_station,
                                          detector_kwargs, scan_to_points)
-from amr_navigation.scan_match import (TURN_MATCH_PARAMS, apply_to_pose, average_ranges, compose, invert,
+from amr_navigation.scan_match import (MAP_ICP_PARAMS, TURN_MATCH_PARAMS, apply_to_pose, average_ranges, compose,
+                                       invert, map_correction, occupancy_face_points, transform_points,
                                        turn_correction)
 
 LIFT_MIN, LIFT_MAX = -0.02, 1.15  # lift_joint limits (xstack_amr.urdf / StackerController.maxLiftHeight); ~lift_min / ~lift_max
@@ -163,6 +165,41 @@ def turn_matched(nav, tf_buffer, topic, tm, at, goal_yaw, poses, label, yaw_tol=
                   label, -math.degrees(total[2]))
     to_now = invert(total)
     return True, [apply_to_pose(to_now, *pp) for pp in poses]
+
+
+def map_icp_snapshot(tf_buffer, nav, topic, T, label):
+    """Task station-lineup 2b fallback B: one scan-to-map ICP (robot standing) corrects the frozen odom<-map T.
+    Returns the corrected T, or T unchanged (logged) when the map / scan is missing or the match is not trusted."""
+    p = dict(MAP_ICP_PARAMS)
+    radius, scans = p.pop("radius"), p.pop("scans")
+    try:
+        grid = rospy.wait_for_message("/map", OccupancyGrid, timeout=5.0)
+    except rospy.ROSException as e:
+        rospy.logwarn(">>> MAP ICP %s: not applied (no /map: %s)", label, e)
+        return T
+    pts = scan_odom_points(tf_buffer, topic, scans)
+    with nav.lock:
+        sample = nav.sample
+    if pts is None or sample is None:
+        rospy.logwarn(">>> MAP ICP %s: not applied (no scan / odom)", label)
+        return T
+    (cx, cy), = transform_points([sample[:2]], *invert(T))
+    info = grid.info
+    faces = occupancy_face_points(grid.data, info.width, info.height, info.resolution,
+                                  (info.origin.position.x, info.origin.position.y), (cx, cy), radius)
+    T2, corr, n, rms, why = map_correction(pts, T, faces, **p)
+    if corr is None:
+        rospy.logwarn(">>> MAP ICP %s: not applied (%s)", label, why)
+        return T
+    rospy.loginfo(">>> MAP ICP %s: AMCL corrected by dx %+.1f dy %+.1f mm dyaw %+.2f deg (%d points, rms %.1f mm)",
+                  label, corr[0] * 1000.0, corr[1] * 1000.0, math.degrees(corr[2]), n, rms * 1000.0)
+    return T2
+
+
+def station_or_shared(dp, key):
+    """Dock-path value for the station dock: station_<key> when >= 0, else the shared <key> (today)."""
+    v = dp["station_" + key]
+    return v if v >= 0.0 else dp[key]
 
 
 def move_base_to(client, nav, x, y, yaw_deg, timeout, label, accept_radius=0.5):
@@ -323,6 +360,8 @@ def run_mission():
     turn_tol = turn_yaw_tol if turn_yaw_tol > 0.0 else None
     # False = the station turns where it stands, like the rack (no drive onto the measured line, no 2nd detection)
     station_online_drive = bool(rospy.get_param("~station_online_drive", True))
+    # Task station-lineup 2b B: correct the station map->odom snapshot by one scan-to-map ICP (AMCL floats there)
+    station_map_icp = bool(rospy.get_param("~station_map_icp", False))
     # True = raise the forks to the rack entry height during the 180 deg turn instead of after it
     lift_during_turn = bool(rospy.get_param("~lift_during_turn", False))
 
@@ -477,6 +516,8 @@ def run_mission():
     T = snapshot_map_to_odom(tf_buffer, nav, snapshot_settle, "Station")
     if T is None:
         return
+    if station_map_icp:
+        T = map_icp_snapshot(tf_buffer, nav, turn_match_topic, T, "Station")
     stage_o = map_pose_to_odom(stage_station_x, stage_station_y, station_yaw, *T)
     dock_o = map_pose_to_odom(target_deposit_x, target_deposit_y, station_yaw, *T)
 
@@ -543,14 +584,15 @@ def run_mission():
         speed=dock_speed,
         pos_tolerance=dp["dock_pos_tolerance"],
         contact_tol=station_contact_tol,
-        entry_lat_tol=dp["entry_lat_tol"] if use_station_detection else None,  # centre and fork tips, as at the rack
+        # centre and fork tips, as at the rack; station_* (>= 0) = station-only value (it has more room than the rack)
+        entry_lat_tol=station_or_shared(dp, "entry_lat_tol") if use_station_detection else None,
         entry_along=dp["entry_along"],
         fork_tip=dp["fork_tip"],
         k_lat=dp["lat_gain"],
         retry_speed=dp["undock_speed"],
         max_tilt_deg=dp["dock_max_tilt"],
         k_lat_inner=dp["lat_gain_inner"],
-        pre_align_tol=dp["pre_align_tol"],
+        pre_align_tol=station_or_shared(dp, "pre_align_tol"),
         pre_align_yaw=dp["pre_align_yaw"],
         pre_align_max=dp["pre_align_max"],
         # Never forward past pre_station: the same standoff + approach that built it
