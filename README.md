@@ -6,6 +6,8 @@
 > **Use Case**: UC 6 (Human-Robot Collaborative Logistics Runner / Autonomous Pallet Stacker AMR)  
 > **Robot Architecture Guide**: See [`docs/XSTACK_ROBOT_GUIDE.md`](docs/XSTACK_ROBOT_GUIDE.md) for full kinematics, coordinate frames (`drive_center`), footprint, and physical verification data.
 
+> **Status: Milestone 3 (complete)** — TEB local planner, velocity gate with stop/slow shields and crossing stop-and-wait, TEB tuned for dynamic obstacles. See [docs/MILESTONE_3.md](docs/MILESTONE_3.md). Tag: `milestone-3`. Previous: `Milestone_1`, `Milestone_2` branches.
+
 ---
 
 ## 1. System Architecture
@@ -28,7 +30,7 @@ The project connects a high-fidelity **Unity 3D** simulation running natively on
 |   127.0.0.1:10000   |                       |  - ROS 1 Noetic Desktop Full |   |
 |                     v                       |  - ros_tcp_endpoint (:10000) |   |
 |   +-----------------+------------------+    |  - amr_navigation package    |   |
-|   |  ros_tcp_endpoint Node (:10000)    |--->|  - move_base (DWA Planner)   |   |
+|   |  ros_tcp_endpoint Node (:10000)    |--->|  - move_base (TEB Planner)   |   |
 |   +------------------------------------+    +--------------+---------------+   |
 |                                                            | (X11 / WSLg)      |
 |   +------------------------------------+                   v                   |
@@ -66,7 +68,7 @@ docker exec -it ros1_amr_core bash
 
 ### Step 2: Start Unity Simulation
 1. Open **Unity Hub** and launch the project **`amr_ware_house`** (Unity 2022.3 LTS).
-2. Open scene `Assets/Scenes/Milestone_X.unity`.
+2. Open scene `Assets/Scenes/Milestone_3.unity` (Unity repo branch `Milestone_3`).
 3. Press **Play (`▶`)** at the top center of Unity.
 
 ---
@@ -150,6 +152,7 @@ rostopic echo /lift_cmd    # Inspect commanded mast elevation height
 
 | Document | Description |
 | :--- | :--- |
+| **[`docs/MILESTONE_3.md`](docs/MILESTONE_3.md)** | Milestone 3 summary: TEB, velocity gate, tuning, tests, limits. |
 | **[`docs/XSTACK_ROBOT_GUIDE.md`](docs/XSTACK_ROBOT_GUIDE.md)** | **Primary Robot Reference**: Kinematics, `drive_center` frame contract, collision envelope, PhysX verification data, and profile switching. |
 | **[`docs/SCRIPTS_AND_NODES.md`](docs/SCRIPTS_AND_NODES.md)** | **Complete Software Reference**: Detailed architectural breakdown of every Python library, ROS node, mission coordinator, and launch file. |
 | **[`docs/pallet_detection.md`](docs/pallet_detection.md)** | **Pallet Detection & Docking**: Named locations (Unity export), laser load-face detection, reverse line-following, entry gate, stall guard, and how to run a mission by package name. |
