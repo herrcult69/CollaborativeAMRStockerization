@@ -5,6 +5,8 @@
 > **Supervisor**: Dr.-Ing. Quang Huan Dong (`huan.dq@vgu.edu.vn`)  
 > **Use Case**: UC 6 (Human-Robot Collaborative Logistics Runner)
 
+> **Status: Milestone 1 (complete, 2026-10-05)** — point-to-point navigation, reverse rack docking, lift and the full pick-and-deliver mission in simulation. See [docs/MILESTONE_1.md](docs/MILESTONE_1.md) for scope, demo steps and known limits. Tag: `milestone-1`.
+
 ---
 
 ## 1. System Architecture
@@ -94,7 +96,7 @@ When you clone or download this repository for the first time, your custom packa
 
 ### Step 2: Start Unity Simulation
 1. Open **Unity Hub** and launch the project **`amr_ware_house`** (Unity 2022.3 LTS).
-2. In the Project panel, open: `Assets/Scenes/SampleScene.unity`.
+2. In the Project panel, open: `Assets/Scenes/Milestone_1.unity` (branch `Milestone1_Hoa` of the Unity repo).
 3. Press **Play (`▶`)** at the top center of Unity.
 4. Verify: In Terminal 1, you will see `Connection from 172.18.0.1 established!`.
 
@@ -341,8 +343,9 @@ CollaborativeAMRStockerization/
     ├── WAREHOUSE_METRICS_AND_CLEARANCE.md # Pallet, rack, double-stack headroom, station & AMR lift metrics
     ├── ARCHITECTURE.md                  # Unified system architecture & blueprint
     ├── TROUBLESHOOTING.md               # Turnkey setup & troubleshooting guide
+    ├── MILESTONE_1.md                   # Milestone 1 summary: scope, demo, tests, limits
     ├── lessons/                         # All 13 sequential lab tutorials (01-13)
-    └── Reports/                         # Weekly PDF progress reports for Moodle
+    └── Reports/                         # Weekly PDF progress reports (see Reports/README.md)
 ```
 
 ---
