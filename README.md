@@ -6,6 +6,8 @@
 > **Use Case**: UC 6 (Human-Robot Collaborative Logistics Runner / Autonomous Pallet Stacker AMR)  
 > **Robot Architecture Guide**: See [`docs/XSTACK_ROBOT_GUIDE.md`](docs/XSTACK_ROBOT_GUIDE.md) for full kinematics, coordinate frames (`drive_center`), footprint, and physical verification data.
 
+> **Status: Milestone 2 (complete)** — rack-leg docking, height-based lift/pick, laser pallet and station detection, and the hybrid `move_base` + precision-docking mission in simulation. See [docs/MILESTONE_2.md](docs/MILESTONE_2.md). Tag: `milestone-2`. Previous: Milestone 1 (branch `Milestone_1`).
+
 ---
 
 ## 1. System Architecture
@@ -66,7 +68,7 @@ docker exec -it ros1_amr_core bash
 
 ### Step 2: Start Unity Simulation
 1. Open **Unity Hub** and launch the project **`amr_ware_house`** (Unity 2022.3 LTS).
-2. Open scene `Assets/Scenes/Milestone_X.unity`.
+2. Open scene `Assets/Scenes/Milestone_2.unity` (Unity repo branch `Milestone_2`; Milestone 1 uses `Milestone_1.unity`.
 3. Press **Play (`▶`)** at the top center of Unity.
 
 ---
@@ -130,7 +132,8 @@ source /opt/ros/noetic/setup.bash && source /catkin_ws/devel/setup.bash
 python3 -m unittest discover -s /catkin_ws/src/amr_navigation/tests -p "test_*.py"
 ```
 
-### What the Test Suite Verifies (33 Automated Tests):
+### What the Test Suite Verifies (56 test methods in 6 files):
+> `test_robot_profiles.py` and `test_unification_params.py` need `roslaunch`, so they only run inside the Docker container.
 * **`test_move_to_point.py`**: State machine transitions (`ALIGN_TO_GOAL` $\to$ `DRIVE_TO_GOAL` $\to$ `ALIGN_FINAL_YAW`), angle normalization ($[-\pi, \pi]$), and drift recovery.
 * **`test_docking.py`**: Stop pose calculations with lever arm offsets ($d_{\text{fork}} = 0.22\text{ m}$), minimum creep velocity clamps ($\ge 0.07\text{ m/s}$), and cardinal direction stability ($0^\circ, 90^\circ, 180^\circ, 270^\circ$).
 * **`test_robot_profiles.py`**: Validates launch file parameter contracts, frame consistency (`drive_center`), footprint matrices, and map loading for both `xstack` and `legacy` profiles.
@@ -154,5 +157,7 @@ rostopic echo /lift_cmd    # Inspect commanded mast elevation height
 | **[`docs/SCRIPTS_AND_NODES.md`](docs/SCRIPTS_AND_NODES.md)** | **Complete Software Reference**: Detailed architectural breakdown of every Python library, ROS node, mission coordinator, and launch file. |
 | **[`docs/pallet_detection.md`](docs/pallet_detection.md)** | **Pallet Detection & Docking**: Named locations (Unity export), laser load-face detection, reverse line-following, entry gate, stall guard, and how to run a mission by package name. |
 | **[`docs/WAREHOUSE_METRICS_AND_CLEARANCE.md`](docs/WAREHOUSE_METRICS_AND_CLEARANCE.md)** | **Physical Clearances & Kinematics**: Warehouse dimensions, pallet geometries, and standardized Option 1 uniform $20\text{ mm}$ lift table. |
+| **[`docs/MILESTONE_2.md`](docs/MILESTONE_2.md)** | Milestone 2 summary: scope, demo, tests, limits. |
+| **[`docs/tickets/`](docs/tickets/)** | Design tickets (rack docking and mast upgrade). |
 | **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** | High-level system architecture, loopback networking, and design rationale. |
 | **[`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md)** | Diagnostic steps for Docker networking, VcXsrv display setup, and common errors. |

@@ -13,7 +13,7 @@
 **Assigned To:** Engineering Team  
 **Authoritative Documentation References:**  
 - 📖 [`docs/WAREHOUSE_METRICS_AND_CLEARANCE.md`](docs/WAREHOUSE_METRICS_AND_CLEARANCE.md) — Comprehensive metric clearances, 4-tier heights, and lift kinematics.
-- 📖 [`docs/RACK_LEG_DOCKING_PROPOSAL.md`](docs/RACK_LEG_DOCKING_PROPOSAL.md) — Mathematical formulation and algorithm design for Rack Leg Pair detection.
+- 📖 [`docs/RACK_LEG_DOCKING_PROPOSAL.md`](../RACK_LEG_DOCKING_PROPOSAL.md) — Mathematical formulation and algorithm design for Rack Leg Pair detection.
 - 📖 [`docs/pallet_detection.md`](docs/pallet_detection.md) — Milestone 2 mission architecture, snapshot math, and 20 Hz line-following controller.
 
 ---
